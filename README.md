@@ -35,6 +35,30 @@ Interface in **English** and **Icelandic**.
 - **Render video…** joins everything into one H.264/AAC MP4 with ffmpeg (size and frame rate of
   the first clip). The original files are never changed.
 
+## Download
+
+Get the latest version under **[Releases](../../releases/latest)**:
+
+| File | For |
+| --- | --- |
+| `ReelNotes-Setup.exe` | Windows 10/11 installer (ffmpeg included) |
+| `ReelNotes-Windows-portable.zip` | Windows without installing – unzip and run `ReelNotes.exe` |
+| `ReelNotes.dmg` | macOS 11+, Apple Silicon and Intel (ffmpeg included) |
+
+The programs are not signed by Microsoft or Apple, so the first start shows a warning:
+on Windows click **More info → Run anyway**; on a Mac open *System Settings → Privacy & Security*
+and click **Open Anyway**.
+
+The included ffmpeg is a GPL build from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)
+(Windows) and [Martin Riedl](https://ffmpeg.martin-riedl.de) (macOS); its source is at
+<https://ffmpeg.org>.
+
+### Making a new release (for maintainers)
+
+On GitHub: **Releases → Draft a new release**, enter a new tag such as `v0.3.0`, and click
+**Publish release**. The *Build install files* workflow builds the files above on GitHub's own
+Windows and Mac machines and attaches them to the release (takes about 15 minutes).
+
 ## Requirements
 
 ReelNotes uses [ffmpeg](https://ffmpeg.org) (`ffmpeg` and `ffprobe`) to read and write video.

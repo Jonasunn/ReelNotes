@@ -19,6 +19,8 @@ $iscc = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 fannst ekki. Settu það upp: winget install JRSoftware.InnoSetup" }
 
-& $iscc /Q "packaging\rynir-setup.iss"
+$isccArgs = @("/Q")
+if ($env:APP_VERSION) { $isccArgs += "/DAppVersion=$env:APP_VERSION" }
+& $iscc @isccArgs "packaging\rynir-setup.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup mistókst ($LASTEXITCODE)" }
 Write-Host "Tilbúið: dist\ReelNotes-Setup.exe"

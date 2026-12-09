@@ -4,8 +4,12 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
 if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe" }
-& $cargo build --release
-if ($LASTEXITCODE -ne 0) { throw "cargo build mistókst" }
+# cargo skrifar framvindu á stderr; það má ekki stöðva skriftuna, aðeins útgangskóðinn skiptir máli.
+$ErrorActionPreference = "Continue"
+& $cargo build --release 2>&1 | ForEach-Object { "$_" }
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+if ($code -ne 0) { throw "cargo build mistókst" }
 $out = "dist\ReelNotes-Windows"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item target\release\rynir-desktop.exe "$out\ReelNotes.exe" -Force

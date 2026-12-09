@@ -20,6 +20,10 @@ lipo -create \
   target/x86_64-apple-darwin/release/rynir-desktop \
   -output "$APP/Contents/MacOS/rynir"
 cp packaging/Info.plist "$APP/Contents/Info.plist"
+# Útgáfunúmer úr GitHub-útgáfu (t.d. v0.3.0 → 0.3.0), ef það er gefið.
+if [ -n "$APP_VERSION" ]; then
+  plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$APP/Contents/Info.plist"
+fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Tákn: teiknað skarpt í öllum stærðum sem macOS notar.
@@ -54,6 +58,12 @@ mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 cp packaging/MAC-LEIDBEININGAR.md "$STAGE/Lestu mig.txt" 2>/dev/null && chmod 644 "$STAGE/Lestu mig.txt" || true
-hdiutil create -volname "ReelNotes" -srcfolder "$STAGE" -ov -format UDZO "$WORK/ReelNotes.dmg" >/dev/null
+# hdiutil mistekst stundum („Resource busy“) á sjálfvirkum smíðavélum; reynt allt að 5 sinnum.
+n=0
+until hdiutil create -volname "ReelNotes" -srcfolder "$STAGE" -ov -format UDZO "$WORK/ReelNotes.dmg" >/dev/null; do
+  n=$((n + 1))
+  if [ $n -ge 5 ]; then echo "hdiutil mistókst"; exit 1; fi
+  sleep 5
+done
 cp "$WORK/ReelNotes.dmg" dist/ReelNotes.dmg
 echo "Tilbúið: dist/ReelNotes.dmg"

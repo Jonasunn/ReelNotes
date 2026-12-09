@@ -1,0 +1,117 @@
+# Builds the install files and attaches them to a GitHub release.
+#
+# How to use: on GitHub go to Releases → "Draft a new release", type a new tag such as
+# v0.2.0, and click "Publish release". After about 15 minutes the files appear under the release:
+#   ReelNotes-Setup.exe            – Windows installer (ffmpeg included)
+#   ReelNotes-Windows-portable.zip – Windows, no installation needed
+#   ReelNotes.dmg                  – macOS, Apple Silicon and Intel (ffmpeg included)
+#
+# It can also be started by hand under Actions → "Build install files" → "Run workflow";
+# the files are then kept as downloadable artifacts of that run.
+
+name: Build install files
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version number
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}"
+          if ($v -notmatch '^v\d+(\.\d+){0,3}$') { $v = "v0.0.0" }
+          "APP_VERSION=$($v.TrimStart('v'))" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Rust
+        shell: pwsh
+        run: rustup default stable-x86_64-pc-windows-msvc
+
+      - name: Download ffmpeg (GPL build by BtbN)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zip
+          Expand-Archive $zip "$env:RUNNER_TEMP\ffmpeg" -Force
+          $bin = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force packaging\win-ffmpeg | Out-Null
+          Copy-Item $bin.FullName, (Join-Path $bin.DirectoryName "ffprobe.exe") packaging\win-ffmpeg\
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build installer
+        shell: pwsh
+        run: ./packaging/build-installer.ps1
+
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\ReelNotes-Windows\* -DestinationPath dist\ReelNotes-Windows-portable.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/ReelNotes-Setup.exe
+            dist/ReelNotes-Windows-portable.zip
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ReelNotes-Setup.exe
+            dist/ReelNotes-Windows-portable.zip
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version number
+        run: |
+          v="${{ github.ref_name }}"
+          case "$v" in v[0-9]*) ;; *) v="v0.0.0" ;; esac
+          echo "APP_VERSION=${v#v}" >> "$GITHUB_ENV"
+
+      - name: Download ffmpeg (static builds by Martin Riedl, Apple Silicon + Intel)
+        run: |
+          set -e
+          T="$RUNNER_TEMP/ff"
+          for a in arm64 amd64; do
+            mkdir -p "$T/$a"
+            for t in ffmpeg ffprobe; do
+              curl -sSL -o "$T/$a/$t.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$a/release/$t.zip"
+              unzip -oq "$T/$a/$t.zip" -d "$T/$a"
+            done
+          done
+          mkdir -p packaging/mac-ffmpeg
+          for t in ffmpeg ffprobe; do
+            lipo -create "$T/arm64/$t" "$T/amd64/$t" -output "packaging/mac-ffmpeg/$t"
+            chmod 755 "packaging/mac-ffmpeg/$t"
+          done
+
+      - name: Build app and .dmg
+        run: sh packaging/build-mac.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/ReelNotes.dmg
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ReelNotes.dmg

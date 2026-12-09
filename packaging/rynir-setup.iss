@@ -6,7 +6,9 @@
 ; /MAPPA er valfrjálst; án þess velur hver notandi möppu í forritinu sjálfu.
 
 #define AppName "ReelNotes"
-#define AppVersion "0.1.0"
+#ifndef AppVersion
+  #define AppVersion "0.2.0"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\dist\ReelNotes-Windows"
 #endif
