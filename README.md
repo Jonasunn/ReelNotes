@@ -9,6 +9,10 @@ A simple **Edit** tab lets you put clips together on a timeline and render them 
 
 Interface in **English** and **Icelandic**.
 
+![Reviewing a video: drawings and notes on a frame](docs/screenshots/review.png)
+
+![The Edit tab: clips on a timeline, ready to render](docs/screenshots/edit.png)
+
 ## Features
 
 **Review**
