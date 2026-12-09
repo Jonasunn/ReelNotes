@@ -1,0 +1,183 @@
+//! Stillingar hvers notanda, geymdar í %APPDATA%\Rynir\settings.json.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayMode {
+    Loop,
+    PingPong,
+    Once,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeDisplay {
+    Timecode,
+    Frames,
+    Seconds,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl TextSize {
+    /// Leturstærð í pixlum miðað við 1080 punkta háa mynd (áætlað).
+    pub fn px(self) -> f32 {
+        match self {
+            TextSize::Small => 32.0,
+            TextSize::Medium => 48.0,
+            TextSize::Large => 72.0,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            TextSize::Small => crate::i18n::t("Lítill", "Small"),
+            TextSize::Medium => crate::i18n::t("Miðlungs", "Medium"),
+            TextSize::Large => crate::i18n::t("Stór", "Large"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub user_name: String,
+    pub shared_folder: String,
+    pub ffmpeg_dir: String,
+    pub play_mode: PlayMode,
+    pub time_display: TimeDisplay,
+    pub volume: f32,
+    pub muted: bool,
+    pub colour: [u8; 4],
+    pub line_width: f32,
+    pub text_size: TextSize,
+    pub show_library: bool,
+    pub show_notes: bool,
+    pub refresh_seconds: f32,
+    pub first_run_done: bool,
+    /// Hvenær ég skoðaði hvert myndband síðast (lykill → sekúndur), fyrir „Nýtt“-merkið.
+    pub last_seen: std::collections::HashMap<String, i64>,
+    /// Leturstærð athugasemda; sleði 8–32, sjálfgefið 13.
+    pub note_font_size: f32,
+    /// Hámarkshæð athugasemdar; sleði 150–250, sjálfgefið 169.
+    pub note_cell_height: f32,
+    /// Tungumál viðmótsins (íslenska eða enska).
+    pub language: crate::i18n::Lang,
+    /// Mappan sem var síðast opin í safninu (eins og í Explorer/Finder).
+    pub last_folder: String,
+    /// Möppur sem notandinn hefur fest í safninu („Flýtileiðir“).
+    pub pinned_folders: Vec<String>,
+    /// Sýna möpputré í safninu.
+    pub show_tree: bool,
+    /// Hæð möpputrésins í punktum.
+    pub tree_height: f32,
+    /// „Þjappa strax“: yfirskrifa skrána í stað þess að búa til nýja (_thjappad).
+    pub compress_overwrite: bool,
+    /// Forstillingin sem „Þjappa strax“ notar (sjálfgefið Púls).
+    pub compress_preset: String,
+}
+
+pub const NOTE_FONT_MIN: f32 = 8.0;
+pub const NOTE_FONT_MAX: f32 = 32.0;
+pub const NOTE_HEIGHT_MIN: f32 = 150.0;
+pub const NOTE_HEIGHT_MAX: f32 = 250.0;
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            user_name: std::env::var("USERNAME")
+                .or_else(|_| std::env::var("USER"))
+                .unwrap_or_else(|_| "Einhver".into()),
+            shared_folder: String::new(),
+            ffmpeg_dir: String::new(),
+            // Sjálfgefið: lykkja.
+            play_mode: PlayMode::Loop,
+            time_display: TimeDisplay::Timecode,
+            volume: 1.0,
+            muted: false,
+            // Sjálfgefinn teiknilitur.
+            colour: [255, 122, 115, 255],
+            // Valkostir 2/4/8/16/32 í valmynd.
+            line_width: 8.0,
+            text_size: TextSize::Medium,
+            show_library: true,
+            show_notes: true,
+            refresh_seconds: 3.0,
+            first_run_done: false,
+            last_seen: Default::default(),
+            note_font_size: crate::app::NOTE_FONT_SIZE,
+            note_cell_height: crate::app::NOTE_CELL_HEIGHT,
+            language: crate::i18n::Lang::Is,
+            last_folder: String::new(),
+            pinned_folders: Vec::new(),
+            show_tree: true,
+            tree_height: 200.0,
+            compress_overwrite: false,
+            compress_preset: crate::compress::PULS.to_string(),
+        }
+    }
+}
+
+/// Windows: %APPDATA%\Rynir. Mac: ~/Library/Application Support/Rynir. Linux: ~/.config/Rynir.
+pub fn settings_path() -> PathBuf {
+    let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home)
+    } else if cfg!(target_os = "macos") {
+        home().join("Library").join("Application Support")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".config"))
+    };
+    base.join("Rynir").join("settings.json")
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        std::fs::read_to_string(settings_path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
+            .map(|mut s| {
+                // Eldri útgáfa: sá sem hafði valið möppu hefur þegar gefið upp nafn.
+                if !s.shared_folder.trim().is_empty() {
+                    s.first_run_done = true;
+                }
+                s
+            })
+            .unwrap_or_default()
+            .with_installed_folder()
+    }
+
+    /// Uppsetningarforritið getur skrifað sameiginlegu möppuna í
+    /// `sameiginleg-mappa.txt` við hlið forritsins. Hún er notuð þar til
+    /// notandinn velur sjálfur aðra möppu.
+    fn with_installed_folder(mut self) -> Settings {
+        if self.shared_folder.trim().is_empty() {
+            let file = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("sameiginleg-mappa.txt")));
+            if let Some(text) = file.and_then(|f| std::fs::read_to_string(f).ok()) {
+                let folder = text.trim_start_matches('\u{feff}').trim().to_string();
+                if !folder.is_empty() {
+                    self.shared_folder = folder;
+                }
+            }
+        }
+        self
+    }
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+    pub fn save_json(json: &str) {
+        let p = settings_path();
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, json);
+    }
+}

@@ -1,0 +1,85 @@
+# ReelNotes
+
+A small, fast video review and editing tool for teams that share videos on a network drive.
+
+Everyone opens the same shared folder, watches the videos, draws on frames and writes notes
+about what needs to change. The notes are stored next to each video in a plain JSON file, so
+every computer — Windows or Mac — sees the same notes without any server or account.
+A simple **Edit** tab lets you put clips together on a timeline and render them to one MP4.
+
+Interface in **English** and **Icelandic**.
+
+## Features
+
+**Review**
+- Library that works like Explorer/Finder: folder tree, address bar, back/forward, pinned folders,
+  search, paste a path from Explorer/Finder.
+- Frame-accurate player: play, step frame by frame, loop / ping-pong / once, timecode, zoom.
+- Draw on frames: brush, arrow, circle, rectangle, line, text, laser pointer, eraser; colours and
+  line widths; undo/redo.
+- Notes on frames, addressed to people (`@name`), marked done, and an **Approve** button.
+- Shared notes: one JSON file per video in a `_athugasemdir` folder beside it. Safe when many
+  people save at once (short file lock, merge, retry), and picks up others' changes every 3 s.
+- Export a change list as HTML with frame pictures.
+- Compress videos with ffmpeg presets.
+- Drag videos out of the library into Explorer/Finder, email or other apps.
+
+**Edit**
+- Drag videos from the library onto a timeline (or double-click them).
+- Reorder clips, trim their ends, split at the playhead (`S`), remove (`Delete`), undo/redo.
+- Preview with sound.
+- **Render video…** joins everything into one H.264/AAC MP4 with ffmpeg (size and frame rate of
+  the first clip). The original files are never changed.
+
+## Requirements
+
+ReelNotes uses [ffmpeg](https://ffmpeg.org) (`ffmpeg` and `ffprobe`) to read and write video.
+It looks for them next to the program, in the app bundle on macOS, in Homebrew folders and on
+`PATH`. You can also set the folder in **Settings**.
+
+- **Windows:** download an ffmpeg build (for example from <https://www.gyan.dev/ffmpeg/builds/>)
+  and put `ffmpeg.exe` and `ffprobe.exe` next to `ReelNotes.exe`.
+- **macOS:** `brew install ffmpeg`, or put static `ffmpeg`/`ffprobe` builds in
+  `packaging/mac-ffmpeg/` before building so they are bundled into the app.
+
+ffmpeg is a separate project under its own licence (LGPL/GPL) and is not part of this repository.
+
+## Building from source
+
+Install Rust from <https://rustup.rs>. On Windows use the MSVC toolchain
+(`stable-x86_64-pc-windows-msvc`) with the Visual Studio C++ build tools.
+
+```sh
+cargo build --release
+```
+
+The program is `target/release/rynir-desktop` (`.exe` on Windows).
+
+### Packaging
+
+- **Windows folder:** `powershell packaging/build-windows.ps1` → `dist/ReelNotes-Windows`
+- **Windows installer:** install [Inno Setup](https://jrsoftware.org/isinfo.php), then
+  `powershell packaging/build-installer.ps1` → `dist/ReelNotes-Setup.exe`
+- **macOS (.dmg, Apple Silicon + Intel):** `sh packaging/build-mac.sh` → `dist/ReelNotes.dmg`.
+  The app is ad-hoc signed, so the first launch needs *System Settings → Privacy & Security →
+  Open Anyway*.
+
+## Useful command-line options
+
+| Option | What it does |
+| --- | --- |
+| `--folder <path>` | Use this shared folder as the library home |
+| `--open <video>` / `-o <video>` | Open a video for review |
+| `--edit <video>` (repeat) | Open the Edit tab with these clips |
+| `--edit a.mp4 --edit b.mp4 --render out.mp4` | Join clips into one file without a window |
+| `--compress <preset> --open <video> --out <file>` | Compress without a window |
+| `--lang en` / `--lang is` | Interface language |
+
+## Support
+
+If ReelNotes is useful to you, you can [buy the author a coffee ☕](https://paypal.me/jonasunn)
+(also under **Help** in the program).
+
+## Licence
+
+[MIT](LICENSE).

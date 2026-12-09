@@ -1,0 +1,1559 @@
+//! Aðalgluggi Rýnis: safn úr sameiginlegri möppu, spilari með tímalínu,
+//! teikniverkfæri og athugasemdir sem allir notendur sjá.
+
+use crate::audio::AudioOut;
+use crate::egui;
+use crate::export::{write_html, ExportJob};
+use crate::media::{probe, thumbnail, Decoder, FrameImg, MediaInfo, Tools};
+use crate::review::{new_id, now_secs, Note, Review, ReviewState, Stroke, Tool};
+
+/// Síur í safnlistanum.
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum LibView {
+    All,
+    ForMe,
+    Open,
+    Ready,
+    Approved,
+}
+
+/// Stutt tilkynning neðst til hægri.
+pub struct Toast {
+    pub text: String,
+    pub at: Instant,
+    pub important: bool,
+    /// Myndband og rammi til að hoppa á þegar smellt er.
+    pub target: Option<(PathBuf, Option<i64>)>,
+}
+
+pub const TOAST_SECONDS: f32 = 7.0;
+use crate::settings::{PlayMode, Settings, TimeDisplay};
+use crate::Args;
+use egui::{Color32, Key, Modifiers, Vec2};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+pub use crate::library::LibItem;
+
+pub const ACCENT: Color32 = Color32::from_rgb(0x3D, 0xA7, 0xEB);
+pub const DONE: Color32 = Color32::from_rgb(0x4C, 0xAF, 0x50);
+pub const OPEN_RED: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x73);
+pub const BG: Color32 = Color32::from_rgb(0x1E, 0x20, 0x24);
+pub const PANEL: Color32 = Color32::from_rgb(0x26, 0x29, 0x2E);
+pub const PANEL_2: Color32 = Color32::from_rgb(0x2E, 0x32, 0x38);
+pub const VIEWER_BG: Color32 = Color32::from_rgb(0x11, 0x12, 0x14);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9A, 0xA1, 0xAB);
+
+pub const PRESET_COLOURS: [[u8; 4]; 8] = [
+    [255, 122, 115, 255],
+    [255, 214, 10, 255],
+    [76, 217, 100, 255],
+    [61, 167, 235, 255],
+    [175, 82, 222, 255],
+    [255, 149, 0, 255],
+    [255, 255, 255, 255],
+    [20, 20, 20, 255],
+];
+/// Línubreiddir í valmyndinni.
+pub const LINE_WIDTHS: [f32; 5] = [2.0, 4.0, 8.0, 16.0, 32.0];
+pub const TOOLS: [Tool; 8] = [
+    Tool::Brush,
+    Tool::Arrow,
+    Tool::Circle,
+    Tool::Square,
+    Tool::Line,
+    Tool::Text,
+    Tool::Eraser,
+    Tool::Laser,
+];
+pub const LASER_FADE: f32 = 1.2;
+/// Sjálfgefin hæð athugasemdar.
+pub const NOTE_CELL_HEIGHT: f32 = 169.0;
+/// Sjálfgefin leturstærð athugasemda.
+pub const NOTE_FONT_SIZE: f32 = 13.0;
+/// Sjálfgefin leturstærð texta á mynd.
+pub const SCREEN_NOTE_FONT_SIZE: f32 = 14.0;
+
+pub fn c32(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+pub fn fmt_date(secs: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_opt(secs, 0)
+        .single()
+        .map(|d| d.format("%d.%m. %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+pub fn fmt_frame(frame: i64, info: &MediaInfo, mode: TimeDisplay) -> String {
+    match mode {
+        // Tímakóði: rammar = rammi + upphafstímakóði, deilt með round(fps);
+        // klukkustundir fara hring á 24; neikvætt fær „-“ fremst.
+        TimeDisplay::Timecode => {
+            let fps = info.fps_int();
+            let total = frame + info.tc_start;
+            let neg = total < 0;
+            let t = total.abs();
+            let ff = t % fps;
+            let ss = (t / fps) % 60;
+            let mm = (t / (fps * 60)) % 60;
+            let hh = (t / (fps * 3600)) % 24;
+            format!("{}{:02}:{:02}:{:02}:{:02}", if neg { "-" } else { "" }, hh, mm, ss, ff)
+        }
+        // Rammanúmer byrja á 1 utan tímakóðahams.
+        TimeDisplay::Frames => format!("{}", frame + 1),
+        // „%08.3f“ sekúndur.
+        TimeDisplay::Seconds => format!("{:08.3}", frame as f64 / info.fps),
+    }
+}
+
+pub fn status_text(s: &ReviewState) -> String {
+    match s {
+        ReviewState::Approved(by, at) => crate::tf!("Samþykkt af {by} · {}", "Approved by {by} · {}", fmt_date(*at)),
+        other => other.label(),
+    }
+}
+
+pub fn next_time_display(t: TimeDisplay) -> TimeDisplay {
+    match t {
+        TimeDisplay::Timecode => TimeDisplay::Frames,
+        TimeDisplay::Frames => TimeDisplay::Seconds,
+        TimeDisplay::Seconds => TimeDisplay::Timecode,
+    }
+}
+
+/// `Add(s)`: s var bætt við. `Remove(v)`: v var fjarlægt.
+pub enum UndoOp {
+    Add(Stroke),
+    Remove(Vec<Stroke>),
+}
+
+pub struct Player {
+    pub info: MediaInfo,
+    pub decoder: Decoder,
+    pub texture: Option<egui::TextureHandle>,
+    pub shown: i64,
+    pub frame: i64,
+    pub playing: bool,
+    pub forward: bool,
+    pub clock_start: Instant,
+    pub clock_frame: i64,
+    pub review: Review,
+    pub marked: BTreeSet<i64>,
+    pub notes: Vec<Note>,
+    /// Hvenær ég skoðaði myndbandið síðast áður en það var opnað núna („NÝTT“).
+    pub seen_before: i64,
+}
+
+impl Player {
+    pub fn last(&self) -> i64 {
+        (self.info.frames - 1).min(self.decoder.limit()).max(0)
+    }
+    pub fn range(&self) -> (i64, i64) {
+        let last = self.last();
+        // Inn/út-punktar voru fjarlægðir að ósk notanda: alltaf allt myndbandið.
+        (0, last)
+    }
+    pub fn rebuild(&mut self) {
+        self.marked = self.review.marked_frames();
+        self.notes = self.review.all_notes();
+    }
+}
+
+/// Flipar í miðjunni: rýna eða klippa.
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum MainTab {
+    Review,
+    Edit,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum NoteFilter {
+    All,
+    Open,
+    ForMe,
+    Done,
+}
+
+pub struct RynirApp {
+    pub settings: Settings,
+    pub saved_settings: String,
+    pub settings_check: Instant,
+    pub tools: Option<Tools>,
+
+    pub library: Vec<LibItem>,
+    pub lib_rx: Option<Receiver<crate::library::Scan>>,
+    pub lib_view: LibView,
+    pub known_users: Vec<String>,
+    pub toasts: Vec<Toast>,
+    pub note_to: Vec<String>,
+    pub approve_confirm: bool,
+    pub last_scan: Instant,
+    pub lib_filter: String,
+    pub lib_only_open: bool,
+    pub folder_input: String,
+
+    /// Mappan sem er opin í safninu (eins og í Explorer/Finder).
+    pub lib_dir: Option<PathBuf>,
+    pub lib_back: Vec<PathBuf>,
+    pub lib_fwd: Vec<PathBuf>,
+    /// Texti í slóðareitnum.
+    pub address: String,
+    pub address_error: Option<String>,
+    pub focus_address: bool,
+    /// Innihald opnu möppunnar (möppur og myndbönd).
+    pub listing: Option<crate::library::Listing>,
+    pub list_rx: Option<Receiver<crate::library::Listing>>,
+    pub last_list: Instant,
+
+    /// Möpputréð: undirmöppur hverrar möppu (None = verið að lesa) og opnar greinar.
+    /// Þjöppun: röð, verk í gangi og glugginn „Þjappa myndbandi“.
+    pub compress: crate::compress_ui::CompressState,
+    pub tree_children: HashMap<PathBuf, Option<Vec<crate::library::FolderEntry>>>,
+    pub tree_open: std::collections::HashSet<PathBuf>,
+    pub tree_tx: Sender<(PathBuf, Vec<crate::library::FolderEntry>)>,
+    pub tree_rx: Receiver<(PathBuf, Vec<crate::library::FolderEntry>)>,
+
+    pub thumbs: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    pub thumb_tx: Sender<(Tools, PathBuf)>,
+    pub thumb_rx: Receiver<(PathBuf, Option<FrameImg>)>,
+
+    pub player: Option<Player>,
+    pub open_error: Option<String>,
+    pub audio: Option<AudioOut>,
+    pub audio_tried: bool,
+
+    pub tool: Option<Tool>,
+    pub drawing: Option<Stroke>,
+    pub laser: Vec<([f32; 2], Instant)>,
+    pub pending_text: Option<([f32; 2], String)>,
+    pub undo: Vec<UndoOp>,
+    pub redo: Vec<UndoOp>,
+
+    pub note_draft: String,
+    pub note_on_frame: bool,
+    pub reply_to: Option<String>,
+    pub note_filter: NoteFilter,
+
+    pub zoom: f32,
+    pub pan: Vec2,
+    pub fullscreen: bool,
+    pub show_settings: bool,
+    pub show_help: bool,
+    pub scrubbing: bool,
+
+    pub export_rx: Option<Receiver<Result<(usize, PathBuf), String>>>,
+    pub status: Option<(String, Instant)>,
+    pub last_refresh: Instant,
+
+    pub screenshot: Option<PathBuf>,
+    pub frame_count: u64,
+    pub screenshot_sent: bool,
+    /// Skrá sem notandinn byrjaði að draga út úr safninu (send til stýrikerfisins í update).
+    pub pending_drag: Option<PathBuf>,
+    pub main_tab: MainTab,
+    pub edit: crate::edit::EditState,
+    /// Sett þegar stýrikerfið lýkur drættinum, svo egui fái að vita að músinni var sleppt.
+    pub drag_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RynirApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        crate::ui::style(&ctx);
+        let mut settings = Settings::load();
+        let saved = settings.to_json();
+        if let Some(f) = &args.folder {
+            settings.shared_folder = f.clone();
+        }
+        if let Some(u) = &args.user {
+            settings.user_name = u.clone();
+        }
+        if let Some(l) = args.lang {
+            settings.language = l;
+        }
+        let tools = Tools::find(&settings.ffmpeg_dir);
+
+        let (thumb_tx, req_rx) = channel::<(Tools, PathBuf)>();
+        let (res_tx, thumb_rx) = channel::<(PathBuf, Option<FrameImg>)>();
+        let tctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("rynir-thumbs".into())
+            .spawn(move || {
+                for (tools, p) in req_rx {
+                    let r = thumbnail(&tools, &p);
+                    if res_tx.send((p, r)).is_err() {
+                        break;
+                    }
+                    tctx.request_repaint();
+                }
+            })
+            .ok();
+
+        crate::i18n::set(settings.language);
+        let start_dir = [settings.last_folder.trim(), settings.shared_folder.trim()]
+            .into_iter()
+            .find(|d| !d.is_empty() && (args.folder.is_none() || *d == settings.shared_folder.trim()) && Path::new(d).is_dir())
+            .map(PathBuf::from)
+            .or_else(|| {
+                let s = settings.shared_folder.trim();
+                (!s.is_empty()).then(|| PathBuf::from(s))
+            });
+        let (tree_tx, tree_rx) = channel();
+        let mut app = RynirApp {
+            compress: Default::default(),
+            tree_children: HashMap::new(),
+            tree_open: Default::default(),
+            tree_tx,
+            tree_rx,
+            lib_dir: start_dir.clone(),
+            lib_back: Vec::new(),
+            lib_fwd: Vec::new(),
+            address: start_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
+            address_error: None,
+            focus_address: false,
+            listing: None,
+            list_rx: None,
+            last_list: Instant::now(),
+            folder_input: settings.shared_folder.clone(),
+            settings,
+            saved_settings: saved,
+            settings_check: Instant::now(),
+            tools,
+            library: Vec::new(),
+            lib_rx: None,
+            lib_view: LibView::All,
+            known_users: Vec::new(),
+            toasts: Vec::new(),
+            note_to: Vec::new(),
+            approve_confirm: false,
+            last_scan: Instant::now(),
+            lib_filter: String::new(),
+            lib_only_open: false,
+            thumbs: HashMap::new(),
+            thumb_tx,
+            thumb_rx,
+            player: None,
+            open_error: None,
+            audio: None,
+            audio_tried: false,
+            tool: None,
+            drawing: None,
+            laser: Vec::new(),
+            pending_text: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            note_draft: String::new(),
+            note_on_frame: true,
+            reply_to: None,
+            note_filter: NoteFilter::All,
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            fullscreen: false,
+            show_settings: false,
+            show_help: false,
+            scrubbing: false,
+            export_rx: None,
+            status: None,
+            last_refresh: Instant::now(),
+            screenshot: args.screenshot,
+            frame_count: 0,
+            screenshot_sent: false,
+            pending_drag: None,
+            main_tab: MainTab::Review,
+            edit: Default::default(),
+            drag_done: Default::default(),
+        };
+        if let Some(b) = args.browse.clone() {
+            app.navigate(&ctx, b, false);
+        }
+        app.start_list(&ctx);
+        app.start_scan(&ctx);
+        if !args.edit.is_empty() {
+            let tools = app.tools.clone();
+            app.edit.start_with(tools.as_ref(), &args.edit);
+            app.main_tab = MainTab::Edit;
+        }
+        if let Some(p) = args.open {
+            app.open_media(&p);
+            if let (Some(f), Some(pl)) = (args.frame, app.player.as_mut()) {
+                pl.frame = f.clamp(0, pl.last());
+            }
+            if args.play {
+                app.set_playing(true);
+            }
+            if args.show_compress {
+                app.open_compress_dialog(&p, &ctx);
+            }
+        }
+        app
+    }
+
+    pub fn shared_root(&self) -> Option<PathBuf> {
+        let s = self.settings.shared_folder.trim();
+        if s.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(s))
+        }
+    }
+
+    /// Mappan sem safnið sýnir núna.
+    pub fn browse_root(&self) -> Option<PathBuf> {
+        self.lib_dir.clone().or_else(|| self.shared_root())
+    }
+
+    /// Les innihald opnu möppunnar (fljótlegt, ekki undirmöppur).
+    pub fn start_list(&mut self, ctx: &egui::Context) {
+        let Some(dir) = self.browse_root() else { return };
+        if self.list_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        let me = self.settings.user_name.clone();
+        let key_root = self.shared_root();
+        std::thread::spawn(move || {
+            let l = crate::library::list_dir(dir, key_root, me);
+            let _ = tx.send(l);
+            c.request_repaint();
+        });
+        self.list_rx = Some(rx);
+        self.last_list = Instant::now();
+    }
+
+    /// Opnar möppu í safninu. `remember` setur fyrri möppu í „til baka“-söguna.
+    pub fn navigate(&mut self, ctx: &egui::Context, dir: PathBuf, remember: bool) {
+        if self.lib_dir.as_ref() == Some(&dir) {
+            self.address = dir.display().to_string();
+            return;
+        }
+        if remember {
+            if let Some(cur) = self.lib_dir.clone() {
+                self.lib_back.push(cur);
+                if self.lib_back.len() > 100 {
+                    self.lib_back.remove(0);
+                }
+            }
+            self.lib_fwd.clear();
+        }
+        self.address = dir.display().to_string();
+        self.address_error = None;
+        self.settings.last_folder = dir.display().to_string();
+        if self.settings.shared_folder.trim().is_empty() {
+            self.settings.shared_folder = dir.display().to_string();
+            self.folder_input = self.settings.shared_folder.clone();
+            self.settings.first_run_done = true;
+        }
+        self.lib_dir = Some(dir);
+        self.listing = None;
+        self.list_rx = None;
+        self.library.clear();
+        self.lib_rx = None;
+        self.start_list(ctx);
+        self.start_scan(ctx);
+    }
+
+    pub fn go_back(&mut self, ctx: &egui::Context) {
+        if let Some(d) = self.lib_back.pop() {
+            if let Some(cur) = self.lib_dir.clone() {
+                self.lib_fwd.push(cur);
+            }
+            self.navigate(ctx, d, false);
+        }
+    }
+
+    pub fn go_forward(&mut self, ctx: &egui::Context) {
+        if let Some(d) = self.lib_fwd.pop() {
+            if let Some(cur) = self.lib_dir.clone() {
+                self.lib_back.push(cur);
+            }
+            self.navigate(ctx, d, false);
+        }
+    }
+
+    pub fn go_up(&mut self, ctx: &egui::Context) {
+        if let Some(parent) = self.lib_dir.as_ref().and_then(|d| d.parent()).map(Path::to_path_buf) {
+            if parent.as_os_str().is_empty() {
+                return;
+            }
+            self.navigate(ctx, parent, true);
+        }
+    }
+
+    /// Fer á slóð sem var skrifuð eða límd inn. Ef hún vísar á myndband er
+    /// mappan þess opnuð og myndbandið líka.
+    pub fn go_to_input(&mut self, ctx: &egui::Context, text: &str) {
+        let home = self.shared_root();
+        match crate::library::resolve_path(text, home.as_deref()) {
+            Some(p) if p.is_dir() => self.navigate(ctx, p, true),
+            Some(p) if crate::media::is_video(&p) => {
+                if let Some(parent) = p.parent() {
+                    self.navigate(ctx, parent.to_path_buf(), true);
+                }
+                self.open_media(&p);
+            }
+            Some(p) => {
+                if let Some(parent) = p.parent() {
+                    self.navigate(ctx, parent.to_path_buf(), true);
+                }
+                self.address_error = Some(crate::i18n::t(
+                    "Þetta er ekki myndbandsskrá – mappan hennar var opnuð.",
+                    "That isn't a video file – its folder was opened instead.",
+                ).to_string());
+            }
+            None => {
+                let cleaned = crate::library::clean_pasted(text);
+                if !cleaned.is_empty() {
+                    self.address_error = Some(crate::tf!(
+                        "Fann ekki „{cleaned}“. Er netdrifið tengt?",
+                        "Couldn't find “{cleaned}”. Is the network drive connected?"
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Biður um undirmöppur möppu fyrir möpputréð (lesið í bakgrunni, netdrif geta verið hæg).
+    pub fn tree_request(&mut self, ctx: &egui::Context, dir: &Path, force: bool) {
+        if !force && self.tree_children.contains_key(dir) {
+            return;
+        }
+        if !self.tree_children.contains_key(dir) {
+            self.tree_children.insert(dir.to_path_buf(), None);
+        }
+        let tx = self.tree_tx.clone();
+        let c = ctx.clone();
+        let d = dir.to_path_buf();
+        std::thread::spawn(move || {
+            let subs = crate::library::list_subfolders(&d);
+            let _ = tx.send((d, subs));
+            c.request_repaint();
+        });
+    }
+
+    /// Myndböndin sem eru sýnd í safninu núna, í sömu röð (fyrir PgUp/PgDn).
+    pub fn visible_videos(&self) -> Vec<LibItem> {
+        if self.lib_searching() {
+            self.filtered_library()
+        } else {
+            self.listing.as_ref().map(|l| l.videos.clone()).unwrap_or_default()
+        }
+    }
+
+    /// Leit eða sía er virk: þá eru sýnd myndbönd úr öllum undirmöppum.
+    pub fn lib_searching(&self) -> bool {
+        !self.lib_filter.trim().is_empty() || self.lib_view != LibView::All
+    }
+
+    pub fn start_scan(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.browse_root() else { return };
+        if self.lib_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        let me = self.settings.user_name.clone();
+        let key_root = self.shared_root();
+        std::thread::spawn(move || {
+            let scan = crate::library::scan_library(root, key_root, me);
+            let _ = tx.send(scan);
+            c.request_repaint();
+        });
+        self.lib_rx = Some(rx);
+        self.last_scan = Instant::now();
+    }
+
+    /// Tekur við nýrri skönnun safnsins og lætur vita af því sem er nýtt fyrir mig.
+    pub fn apply_scan(&mut self, ctx: &egui::Context, scan: crate::library::Scan) {
+        if Some(&scan.root) != self.browse_root().as_ref() {
+            return; // gömul skönnun úr möppu sem búið er að fara úr
+        }
+        let first = self.library.is_empty();
+        let current = self.player.as_ref().map(|p| p.info.path.clone());
+        let mut toasts = Vec::new();
+        if !first {
+            for item in &scan.items {
+                if Some(&item.path) == current.as_ref() {
+                    continue; // opna myndbandið fær tilkynningar beint
+                }
+                let Some(old) = self.library.iter().find(|o| o.path == item.path) else { continue };
+                if item.summary.for_me > old.summary.for_me {
+                    toasts.push((crate::tf!("Ný athugasemd til þín: {}", "New note for you: {}", item.name), true, item.path.clone()));
+                } else if matches!(item.summary.state, ReviewState::Approved(..))
+                    && !matches!(old.summary.state, ReviewState::Approved(..))
+                {
+                    if let ReviewState::Approved(by, _) = &item.summary.state {
+                        toasts.push((crate::tf!("{by} samþykkti {}", "{by} approved {}", item.name), true, item.path.clone()));
+                    }
+                } else if item.summary.last_other > old.summary.last_other {
+                    toasts.push((crate::tf!("Ný virkni á {}", "New activity on {}", item.name), false, item.path.clone()));
+                }
+            }
+        }
+        let mut users = scan.users;
+        if !users.iter().any(|u| crate::review::same_user(u, &self.settings.user_name)) {
+            users.push(self.settings.user_name.clone());
+        }
+        self.known_users = users;
+        self.library = scan.items;
+        let attention = toasts.iter().any(|t| t.1);
+        for (text, important, path) in toasts {
+            self.toast(text, important, Some((path, None)));
+        }
+        if attention {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+    }
+
+    pub fn toast(&mut self, text: String, important: bool, target: Option<(PathBuf, Option<i64>)>) {
+        self.toasts.push(Toast { text, at: Instant::now(), important, target });
+        if self.toasts.len() > 5 {
+            self.toasts.remove(0);
+        }
+    }
+
+    /// Uppfærir stöðu opna myndbandsins í safnlistanum strax eftir breytingu.
+    pub fn refresh_current_item(&mut self) {
+        let Some(p) = &self.player else { return };
+        let path = p.info.path.clone();
+        let summary = p.review.summary(&self.settings.user_name);
+        if let Some(item) = self.library.iter_mut().find(|i| i.path == path) {
+            item.summary = summary.clone();
+        }
+        if let Some(item) = self.listing.as_mut().and_then(|l| l.videos.iter_mut().find(|i| i.path == path)) {
+            item.summary = summary;
+        }
+        self.mark_seen();
+    }
+
+    /// Man hvenær ég skoðaði opna myndbandið síðast („Nýtt“-merkið hverfur).
+    pub fn mark_seen(&mut self) {
+        let Some(p) = &self.player else { return };
+        let key = crate::library::key_for(&p.info.path, self.shared_root().as_deref());
+        self.settings.last_seen.insert(key, now_secs());
+    }
+
+    pub fn is_new(&self, item: &LibItem) -> bool {
+        let seen = self.settings.last_seen.get(&item.key).copied().unwrap_or(0);
+        item.summary.last_other > seen
+    }
+
+    pub fn set_approved(&mut self, approved: bool) {
+        self.approve_confirm = false;
+        let Some(p) = &mut self.player else { return };
+        p.review.set_approved(approved);
+        p.rebuild();
+        let name = p.info.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.refresh_current_item();
+        if approved {
+            self.toast(crate::tf!("{name} er samþykkt ✔", "{name} is approved ✔"), false, None);
+        }
+    }
+
+    pub fn say(&mut self, msg: impl Into<String>) {
+        self.status = Some((msg.into(), Instant::now()));
+    }
+
+    pub fn volume(&self) -> f32 {
+        if self.settings.muted {
+            0.0
+        } else {
+            self.settings.volume
+        }
+    }
+
+    // ---------------------------------------------------------------- spilun
+
+    pub fn open_media(&mut self, path: &Path) {
+        self.stop_audio();
+        self.open_error = None;
+        let Some(tools) = self.tools.clone() else {
+            self.open_error = Some(crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að opna myndbönd.", "ffmpeg wasn't found, so videos can't be opened.").into());
+            return;
+        };
+        match probe(&tools, path) {
+            Ok(info) => {
+                let review = Review::open(path, self.shared_root().as_deref(), &self.settings.user_name);
+                let decoder = Decoder::new(tools, info.clone());
+                let mut p = Player {
+                    info,
+                    decoder,
+                    texture: None,
+                    shown: -1,
+                    frame: 0,
+                    playing: false,
+                    forward: true,
+                    clock_start: Instant::now(),
+                    clock_frame: 0,
+                    review,
+                    marked: BTreeSet::new(),
+                    notes: Vec::new(),
+                    seen_before: {
+                        let key = crate::library::key_for(path, self.shared_root().as_deref());
+                        self.settings.last_seen.get(&key).copied().unwrap_or(0)
+                    },
+                };
+                p.rebuild();
+                self.player = Some(p);
+                self.mark_seen();
+                self.approve_confirm = false;
+                self.note_to.clear();
+                self.undo.clear();
+                self.redo.clear();
+                self.drawing = None;
+                self.pending_text = None;
+                self.reply_to = None;
+                self.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+            }
+            Err(e) => {
+                self.player = None;
+                self.open_error = Some(format!("{}\n{}", path.display(), e));
+            }
+        }
+    }
+
+    pub fn set_tab(&mut self, tab: MainTab) {
+        if self.main_tab == tab {
+            return;
+        }
+        self.main_tab = tab;
+        if tab == MainTab::Edit {
+            self.set_playing(false);
+        } else {
+            self.edit.stop();
+        }
+    }
+
+    pub fn stop_audio(&mut self) {
+        if let Some(a) = &mut self.audio {
+            a.stop();
+        }
+    }
+
+    pub fn start_audio(&mut self) {
+        let vol = self.volume();
+        if self.screenshot.is_some() {
+            return; // engin hljóð í sjálfvirkri skjámyndatöku
+        }
+        let Some(p) = &self.player else { return };
+        if !p.playing || !p.forward || !p.info.has_audio {
+            return;
+        }
+        let Some(tools) = self.tools.clone() else { return };
+        let secs = p.frame as f64 / p.info.fps;
+        let path = p.info.path.clone();
+        if self.audio.is_none() && !self.audio_tried {
+            self.audio_tried = true;
+            self.audio = AudioOut::new();
+        }
+        if let Some(a) = &mut self.audio {
+            a.start(&tools, &path, secs, vol);
+        }
+    }
+
+    pub fn set_playing(&mut self, play: bool) {
+        let Some(p) = &mut self.player else { return };
+        if play {
+            let (lo, hi) = p.range();
+            if p.frame >= hi || p.frame < lo {
+                p.frame = lo;
+            }
+            p.playing = true;
+            p.forward = true;
+            p.clock_start = Instant::now();
+            p.clock_frame = p.frame;
+            self.drawing = None;
+            self.start_audio();
+        } else {
+            p.playing = false;
+            p.forward = true;
+            self.stop_audio();
+        }
+    }
+
+    pub fn toggle_play(&mut self) {
+        let playing = self.player.as_ref().map(|p| p.playing).unwrap_or(false);
+        self.set_playing(!playing);
+    }
+
+    pub fn seek(&mut self, frame: i64) {
+        let Some(p) = &mut self.player else { return };
+        p.frame = frame.clamp(0, p.last());
+        if p.playing {
+            p.clock_start = Instant::now();
+            p.clock_frame = p.frame;
+            self.start_audio();
+        }
+    }
+
+    pub fn step(&mut self, delta: i64) {
+        self.set_playing(false);
+        if let Some(p) = &self.player {
+            let f = p.frame + delta;
+            self.seek(f);
+        }
+    }
+
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        let mode = self.settings.play_mode;
+        let mut restart_audio = false;
+        let mut stop_audio = false;
+        if let Some(p) = &mut self.player {
+            if p.playing && !self.scrubbing {
+                let el = p.clock_start.elapsed().as_secs_f64() * p.info.fps;
+                let f = if p.forward {
+                    p.clock_frame as f64 + el
+                } else {
+                    p.clock_frame as f64 - el
+                };
+                let (lo, hi) = p.range();
+                let mut fi = f.floor() as i64;
+                if p.forward && fi > hi {
+                    match mode {
+                        PlayMode::Loop => {
+                            fi = lo;
+                            p.clock_start = Instant::now();
+                            p.clock_frame = lo;
+                            restart_audio = true;
+                        }
+                        PlayMode::PingPong => {
+                            fi = hi;
+                            p.forward = false;
+                            p.clock_start = Instant::now();
+                            p.clock_frame = hi;
+                            stop_audio = true;
+                        }
+                        PlayMode::Once => {
+                            fi = hi;
+                            p.playing = false;
+                            stop_audio = true;
+                        }
+                    }
+                } else if !p.forward && fi < lo {
+                    fi = lo;
+                    p.forward = true;
+                    if mode == PlayMode::PingPong {
+                        p.clock_start = Instant::now();
+                        p.clock_frame = lo;
+                        restart_audio = true;
+                    } else {
+                        p.playing = false;
+                    }
+                }
+                p.frame = fi.clamp(0, p.last());
+                ctx.request_repaint();
+            }
+            p.decoder.request(p.frame, p.playing, p.forward);
+            if p.shown != p.frame {
+                if let Some(img) = p.decoder.get(p.frame) {
+                    let ci = egui::ColorImage::from_rgba_unmultiplied(
+                        [img.w as usize, img.h as usize],
+                        &img.rgba,
+                    );
+                    match &mut p.texture {
+                        Some(t) => t.set(ci, egui::TextureOptions::LINEAR),
+                        None => {
+                            p.texture = Some(ctx.load_texture("video", ci, egui::TextureOptions::LINEAR))
+                        }
+                    }
+                    p.shown = p.frame;
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(8));
+                }
+            }
+        }
+        if stop_audio {
+            self.stop_audio();
+        }
+        if restart_audio {
+            self.start_audio();
+        }
+
+        // Athugasemdir annarra notenda.
+        if self.last_refresh.elapsed().as_secs_f32() >= self.settings.refresh_seconds.max(1.0) {
+            self.last_refresh = Instant::now();
+            let mut events = Vec::new();
+            let mut changed = false;
+            let mut path = None;
+            if let Some(p) = &mut self.player {
+                if p.review.refresh() {
+                    p.rebuild();
+                    changed = true;
+                }
+                events = p.review.take_events();
+                path = Some(p.info.path.clone());
+            }
+            if changed {
+                self.refresh_current_item();
+            }
+            let attention = events.iter().any(|e| e.important);
+            for e in events {
+                self.toast(e.text, e.important, path.clone().map(|p| (p, e.frame)));
+            }
+            if attention {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Informational,
+                ));
+            }
+        }
+        self.toasts.retain(|t| t.at.elapsed().as_secs_f32() < TOAST_SECONDS);
+        if !self.toasts.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if self.last_scan.elapsed() > Duration::from_secs(20) {
+            self.start_scan(ctx);
+        }
+        if self.last_list.elapsed() > Duration::from_secs(10) {
+            self.start_list(ctx);
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+
+    // ------------------------------------------------------------- teikning
+
+    pub fn commit_stroke(&mut self, s: Stroke) {
+        let Some(p) = &mut self.player else { return };
+        p.review.add_stroke(s.clone());
+        p.rebuild();
+        self.undo.push(UndoOp::Add(s));
+        self.redo.clear();
+    }
+
+    pub fn remove_strokes(&mut self, ids: &[String]) {
+        let Some(p) = &mut self.player else { return };
+        let removed: Vec<Stroke> = p
+            .review
+            .my_strokes()
+            .into_iter()
+            .filter(|s| ids.contains(&s.id))
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        let gone: Vec<String> = removed.iter().map(|s| s.id.clone()).collect();
+        p.review.delete(&gone);
+        p.rebuild();
+        self.undo.push(UndoOp::Remove(removed));
+        self.redo.clear();
+    }
+
+    pub fn do_undo(&mut self, redo: bool) {
+        let op = if redo { self.redo.pop() } else { self.undo.pop() };
+        let Some(op) = op else { return };
+        let Some(p) = &mut self.player else { return };
+        p.playing = false;
+        // Teikningar sem eru settar aftur inn fá ný auðkenni; aðgerðin er uppfærð svo
+        // næsta afturköllun/endurtekning eigi við réttar teikningar.
+        let op = match op {
+            UndoOp::Add(s) => {
+                p.frame = s.frame.clamp(0, p.last());
+                if redo {
+                    let back = p.review.restore_strokes(std::slice::from_ref(&s));
+                    UndoOp::Add(back.into_iter().next().unwrap_or(s))
+                } else {
+                    p.review.delete(std::slice::from_ref(&s.id));
+                    UndoOp::Add(s)
+                }
+            }
+            UndoOp::Remove(v) => {
+                if let Some(s) = v.first() {
+                    p.frame = s.frame.clamp(0, p.last());
+                }
+                if redo {
+                    let ids: Vec<String> = v.iter().map(|s| s.id.clone()).collect();
+                    p.review.delete(&ids);
+                    UndoOp::Remove(v)
+                } else {
+                    UndoOp::Remove(p.review.restore_strokes(&v))
+                }
+            }
+        };
+        p.rebuild();
+        if redo {
+            self.undo.push(op);
+        } else {
+            self.redo.push(op);
+        }
+        self.stop_audio();
+    }
+
+    pub fn clear_frame(&mut self) {
+        let Some(p) = &self.player else { return };
+        let ids: Vec<String> = p
+            .review
+            .my_strokes()
+            .iter()
+            .filter(|s| s.frame == p.frame)
+            .map(|s| s.id.clone())
+            .collect();
+        self.remove_strokes(&ids);
+    }
+
+    pub fn jump_marked(&mut self, next: bool) {
+        let Some(p) = &self.player else { return };
+        let f = p.frame;
+        let target = if next {
+            p.marked.range(f + 1..).next().copied()
+        } else {
+            p.marked.range(..f).next_back().copied()
+        };
+        if let Some(t) = target {
+            self.set_playing(false);
+            self.seek(t);
+        }
+    }
+
+    pub fn filtered_library(&self) -> Vec<LibItem> {
+        let f = self.lib_filter.to_lowercase();
+        self.library
+            .iter()
+            .filter(|i| {
+                (f.is_empty()
+                    || i.name.to_lowercase().contains(&f)
+                    || i.folder.to_lowercase().contains(&f))
+                    && match self.lib_view {
+                        LibView::All => true,
+                        LibView::ForMe => i.summary.for_me > 0 || self.is_new(i),
+                        LibView::Open => matches!(i.summary.state, ReviewState::Open(_)),
+                        LibView::Ready => i.summary.state == ReviewState::Ready,
+                        LibView::Approved => matches!(i.summary.state, ReviewState::Approved(..)),
+                    }
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn move_in_library(&mut self, delta: i64) {
+        let list = self.visible_videos();
+        if list.is_empty() {
+            return;
+        }
+        let cur = self
+            .player
+            .as_ref()
+            .and_then(|p| list.iter().position(|i| i.path == p.info.path));
+        let idx = match cur {
+            Some(i) => (i as i64 + delta).clamp(0, list.len() as i64 - 1) as usize,
+            None => 0,
+        };
+        let path = list[idx].path.clone();
+        self.open_media(&path);
+    }
+
+    pub fn add_note(&mut self) {
+        let text = self.note_draft.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let me = self.settings.user_name.clone();
+        let on_frame = self.note_on_frame;
+        let reply = self.reply_to.take();
+        let Some(p) = &mut self.player else { return };
+        let parent_frame = reply
+            .as_ref()
+            .and_then(|r| p.notes.iter().find(|n| &n.id == r))
+            .map(|n| n.frame);
+        let frame = match parent_frame {
+            Some(f) => f,
+            None if on_frame => Some(p.frame),
+            None => None,
+        };
+        p.review.add_note(Note {
+            id: new_id(&me),
+            author: me,
+            created: now_secs(),
+            frame,
+            text,
+            reply_to: reply,
+            to: self.note_to.clone(),
+        });
+        p.rebuild();
+        self.note_draft.clear();
+        self.refresh_current_item();
+    }
+
+    pub fn export(&mut self) {
+        let Some(p) = &self.player else { return };
+        let Some(tools) = self.tools.clone() else { return };
+        let stem = p
+            .info
+            .path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| crate::i18n::t("myndband", "video").into());
+        let Some(out) = rfd::FileDialog::new()
+            .set_title(crate::i18n::t("Vista breytingalista", "Save change list"))
+            .set_file_name(crate::tf!("{stem}_breytingalisti.html", "{stem}_change-list.html"))
+            .add_filter(crate::i18n::t("Vefsíða (HTML)", "Web page (HTML)"), &["html"])
+            .save_file()
+        else {
+            return;
+        };
+        let notes: Vec<(Note, bool, Option<String>)> = p
+            .notes
+            .iter()
+            .map(|n| {
+                let (d, by) = p.review.note_status(&n.id);
+                (n.clone(), d, by)
+            })
+            .collect();
+        let info = p.info.clone();
+        let info2 = info.clone();
+        let mode = self.settings.time_display;
+        let job = ExportJob {
+            tools,
+            info,
+            notes,
+            strokes: p.review.all_strokes(),
+            timecode: Box::new(move |f| fmt_frame(f, &info2, mode)),
+            title: stem,
+            status: status_text(&p.review.state()),
+        };
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let r = write_html(job, &out).map(|n| (n, out));
+            let _ = tx.send(r);
+        });
+        self.export_rx = Some(rx);
+        self.say(crate::i18n::t("Bý til breytingalista…", "Creating change list…"));
+    }
+
+    // ------------------------------------------------------------ lyklaborð
+
+    pub fn handle_keys(&mut self, ctx: &egui::Context) {
+        // Mappa eða myndband dregið inn í gluggann úr Explorer/Finder.
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if let Some(p) = dropped.first() {
+            let s = p.display().to_string();
+            self.settings.show_library = true;
+            self.go_to_input(ctx, &s);
+        }
+        if ctx.wants_keyboard_input() || self.pending_text.is_some() {
+            return;
+        }
+        // Ctrl+V hvar sem er (utan textareita): líma slóð og fara þangað.
+        let pasted = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Paste(s) => Some(s.clone()),
+                _ => None,
+            })
+        });
+        if let Some(text) = pasted {
+            let looks_like_path = text.contains('\\') || text.contains('/') || text.contains(':');
+            if looks_like_path && text.trim().lines().count() <= 1 {
+                self.settings.show_library = true;
+                self.address = crate::library::clean_pasted(&text);
+                self.go_to_input(ctx, &text);
+            }
+        }
+        let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+
+        // Safnið: eins og í Explorer/Finder.
+        if pressed(Modifiers::ALT, Key::ArrowLeft) {
+            self.go_back(ctx);
+        }
+        if pressed(Modifiers::ALT, Key::ArrowRight) {
+            self.go_forward(ctx);
+        }
+        if pressed(Modifiers::ALT, Key::ArrowUp) || pressed(Modifiers::COMMAND, Key::ArrowUp) {
+            self.go_up(ctx);
+        }
+        // Finder: Cmd+[ og Cmd+] fyrir til baka / áfram.
+        if pressed(Modifiers::COMMAND, Key::OpenBracket) {
+            self.go_back(ctx);
+        }
+        if pressed(Modifiers::COMMAND, Key::CloseBracket) {
+            self.go_forward(ctx);
+        }
+        if pressed(Modifiers::ALT, Key::D) {
+            self.settings.show_library = true;
+            self.focus_address = true;
+        }
+        if pressed(Modifiers::COMMAND, Key::Num1) {
+            self.set_tab(MainTab::Review);
+        }
+        if pressed(Modifiers::COMMAND, Key::Num2) {
+            self.set_tab(MainTab::Edit);
+        }
+        if self.main_tab == MainTab::Edit {
+            crate::edit::keys(self, ctx);
+            return;
+        }
+
+        if pressed(ctrl_shift, Key::E) {
+            if let Some(p) = self.player.as_ref().map(|p| p.info.path.clone()) {
+                self.open_compress_dialog(&p, ctx);
+            }
+        }
+        if pressed(ctrl_shift, Key::Z) {
+            self.do_undo(true);
+        }
+        if pressed(Modifiers::COMMAND, Key::Z) {
+            self.do_undo(false);
+        }
+        if pressed(ctrl_shift, Key::O) {
+            self.settings.play_mode = PlayMode::Once;
+        }
+        if pressed(ctrl_shift, Key::L) {
+            self.settings.show_library = !self.settings.show_library;
+        }
+        if pressed(Modifiers::COMMAND, Key::L) {
+            self.settings.play_mode = PlayMode::Loop;
+        }
+        if pressed(Modifiers::COMMAND, Key::P) {
+            self.settings.play_mode = PlayMode::PingPong;
+        }
+        if pressed(Modifiers::COMMAND, Key::T) {
+            self.settings.time_display = next_time_display(self.settings.time_display);
+        }
+        if pressed(Modifiers::COMMAND, Key::N) {
+            self.settings.show_notes = !self.settings.show_notes;
+        }
+        if pressed(Modifiers::COMMAND, Key::E) {
+            self.clear_frame();
+        }
+        if pressed(Modifiers::COMMAND, Key::F) {
+            self.fullscreen = !self.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+        if pressed(Modifiers::COMMAND, Key::ArrowRight) {
+            self.jump_marked(true);
+        }
+        if pressed(Modifiers::COMMAND, Key::ArrowLeft) {
+            self.jump_marked(false);
+        }
+        if pressed(Modifiers::COMMAND, Key::Num4) {
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+        if pressed(Modifiers::COMMAND, Key::O) {
+            self.open_file_dialog();
+        }
+        let tool_keys = [
+            (Key::Num1, Tool::Brush),
+            (Key::Num2, Tool::Arrow),
+            (Key::Num3, Tool::Circle),
+            (Key::Num4, Tool::Square),
+            (Key::Num5, Tool::Eraser),
+            (Key::Num6, Tool::Text),
+            (Key::Num9, Tool::Line),
+            (Key::Num0, Tool::Laser),
+        ];
+        for (k, t) in tool_keys {
+            if pressed(Modifiers::ALT, k) {
+                self.tool = if self.tool == Some(t) { None } else { Some(t) };
+            }
+        }
+        if pressed(Modifiers::SHIFT, Key::ArrowRight) {
+            self.step(10);
+        }
+        if pressed(Modifiers::SHIFT, Key::ArrowLeft) {
+            self.step(-10);
+        }
+        if pressed(Modifiers::NONE, Key::Space) {
+            self.toggle_play();
+        }
+        if pressed(Modifiers::NONE, Key::ArrowRight) {
+            self.step(1);
+        }
+        if pressed(Modifiers::NONE, Key::ArrowLeft) {
+            self.step(-1);
+        }
+        if pressed(Modifiers::NONE, Key::Home) {
+            let lo = self.player.as_ref().map(|p| p.range().0).unwrap_or(0);
+            self.seek(lo);
+        }
+        if pressed(Modifiers::NONE, Key::End) {
+            let hi = self.player.as_ref().map(|p| p.range().1).unwrap_or(0);
+            self.seek(hi);
+        }
+        if pressed(Modifiers::NONE, Key::PageDown) {
+            self.move_in_library(1);
+        }
+        if pressed(Modifiers::NONE, Key::PageUp) {
+            self.move_in_library(-1);
+        }
+        if pressed(Modifiers::NONE, Key::Equals) || pressed(Modifiers::NONE, Key::Plus) {
+            self.zoom = (self.zoom * 1.25).min(8.0);
+        }
+        if pressed(Modifiers::NONE, Key::Minus) {
+            self.zoom = (self.zoom / 1.25).max(0.25);
+        }
+        if pressed(Modifiers::NONE, Key::Backspace) {
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+        if pressed(Modifiers::NONE, Key::Escape) {
+            if self.fullscreen {
+                self.fullscreen = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else {
+                self.tool = None;
+            }
+        }
+    }
+
+    pub fn open_file_dialog(&mut self) {
+        let exts: Vec<&str> = crate::media::VIDEO_EXTENSIONS.to_vec();
+        let mut d = rfd::FileDialog::new().add_filter(crate::i18n::t("Myndbönd", "Videos"), &exts);
+        if let Some(r) = self.browse_root() {
+            d = d.set_directory(r);
+        }
+        if let Some(p) = d.pick_file() {
+            self.open_media(&p);
+        }
+    }
+
+    pub fn pick_folder(&mut self, ctx: &egui::Context) {
+        if let Some(p) = rfd::FileDialog::new()
+            .set_title(crate::i18n::t("Veldu sameiginlegu myndbandamöppuna", "Choose the shared video folder"))
+            .pick_folder()
+        {
+            self.set_folder(ctx, p.display().to_string());
+        }
+    }
+
+    pub fn set_folder(&mut self, ctx: &egui::Context, f: String) {
+        self.settings.shared_folder = f.trim().to_string();
+        self.folder_input = self.settings.shared_folder.clone();
+        self.settings.first_run_done = true;
+        self.lib_back.clear();
+        self.lib_fwd.clear();
+        if self.settings.shared_folder.is_empty() {
+            return;
+        }
+        let home = PathBuf::from(&self.settings.shared_folder);
+        self.lib_dir = None; // svo navigate opni hana örugglega aftur
+        self.navigate(ctx, home, false);
+    }
+
+    pub fn reopen_if_renamed(&mut self) {
+        let me = self.settings.user_name.clone();
+        let path = match &self.player {
+            Some(p) if p.review.me != me => p.info.path.clone(),
+            _ => return,
+        };
+        self.open_media(&path);
+    }
+}
+
+impl RynirApp {
+    /// Byrjar drátt á skrá út úr glugganum með dráttarkerfi stýrikerfisins.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn start_os_drag(&mut self, frame: &eframe::Frame, path: PathBuf) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        #[cfg(windows)]
+        let path = {
+            // canonicalize gefur \\?\-slóðir á Windows, sem Explorer skilur ekki alltaf.
+            let s = path.display().to_string();
+            match s.strip_prefix(r"\\?\UNC\") {
+                Some(rest) => PathBuf::from(format!(r"\\{rest}")),
+                None => PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s)),
+            }
+        };
+        let done = self.drag_done.clone();
+        let res = drag::start_drag(
+            frame,
+            drag::DragItem::Files(vec![path]),
+            drag::Image::Raw(drag_icon_png()),
+            move |_result, _pos| done.store(true, std::sync::atomic::Ordering::SeqCst),
+            drag::Options::default(),
+        );
+        if res.is_err() {
+            self.drag_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Lítil mynd sem fylgir bendlinum meðan dregið er (blár spilunarþríhyrningur á dökku).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn drag_icon_png() -> Vec<u8> {
+    static PNG: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PNG.get_or_init(|| {
+        let n = 48u32;
+        let mut img = image::RgbaImage::new(n, n);
+        for y in 0..n {
+            for x in 0..n {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let inside_tri = fx >= 17.0 && fx <= 36.0 && (fy - 24.0).abs() <= (36.0 - fx) * 0.6;
+                let c = if inside_tri { [61, 167, 235, 255] } else { [32, 33, 37, 230] };
+                img.put_pixel(x, y, image::Rgba(c));
+            }
+        }
+        let mut out = Vec::new();
+        let _ = img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png);
+        out
+    })
+    .clone()
+}
+
+impl eframe::App for RynirApp {
+    /// Eftir drátt út úr glugganum fær egui ekki „músinni sleppt“ (stýrikerfið gleypir það),
+    /// svo því er bætt við hér; annars héldi Rýnir að enn væri verið að draga.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Prófun: RYNIR_TEST_DROP=<myndband> sleppir myndbandi á tímalínuna (rammar 40–42).
+        if std::env::var_os("RYNIR_TEST_DROP").is_some() && (40..=42).contains(&(self.frame_count + 1)) {
+            let r = raw.screen_rect.unwrap_or(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 880.0)));
+            let pos = egui::Pos2::new(r.left() + r.width() * 0.6, r.bottom() - 70.0);
+            raw.events.push(egui::Event::PointerMoved(pos));
+            if self.frame_count + 1 == 42 {
+                raw.events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                });
+            }
+        }
+        if self.drag_done.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            raw.events.push(egui::Event::PointerButton {
+                pos: egui::Pos2::new(-10.0, -10.0),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+            raw.events.push(egui::Event::PointerGone);
+        }
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame_count += 1;
+        // Prófun: RYNIR_TEST_DRAG=<skrá> byrjar drátt sjálfkrafa í ramma 30 (án músar).
+        if self.frame_count == 1 && std::env::var_os("RYNIR_TEST_HELP").is_some() {
+            self.show_help = true;
+        }
+        if self.frame_count == 40 {
+            if let Some(p) = std::env::var_os("RYNIR_TEST_DROP") {
+                egui::DragAndDrop::set_payload(ctx, crate::edit::LibDrag(PathBuf::from(p)));
+            }
+        }
+        if self.frame_count == 30 {
+            if let Some(p) = std::env::var_os("RYNIR_TEST_DRAG") {
+                self.pending_drag = Some(PathBuf::from(p));
+            }
+        }
+        if let Some(path) = self.pending_drag.take() {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            self.start_os_drag(_frame, path);
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let _ = path;
+            ctx.request_repaint();
+        }
+
+        // Niðurstöður úr bakgrunnsþráðum.
+        crate::i18n::set(self.settings.language);
+        while let Ok((dir, subs)) = self.tree_rx.try_recv() {
+            self.tree_children.insert(dir, Some(subs));
+        }
+        let listed = self.list_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(l) = listed {
+            self.list_rx = None;
+            if Some(&l.dir) == self.browse_root().as_ref() {
+                self.listing = Some(l);
+            }
+        }
+        let scanned = self.lib_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(scan) = scanned {
+            self.lib_rx = None;
+            self.apply_scan(ctx, scan);
+        }
+        while let Ok((path, img)) = self.thumb_rx.try_recv() {
+            let tex = img.map(|i| {
+                ctx.load_texture(
+                    format!("thumb:{}", path.display()),
+                    egui::ColorImage::from_rgba_unmultiplied([i.w as usize, i.h as usize], &i.rgba),
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            self.thumbs.insert(path, tex);
+        }
+        let export_done = self.export_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(r) = export_done {
+            self.export_rx = None;
+            match r {
+                Ok((n, path)) => {
+                    self.say(crate::tf!("Breytingalisti vistaður ({n} atriði): {}", "Change list saved ({n} items): {}", path.display()));
+                    crate::media::open_in_system(&path);
+                }
+                Err(e) => self.say(e),
+            }
+        }
+
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Myndband úr safninu dregið út fyrir gluggann í klippiflipanum: afhent stýrikerfinu.
+        if egui::DragAndDrop::has_payload_of_type::<crate::edit::LibDrag>(ctx) {
+            let outside = ctx.input(|i| {
+                let r = i.screen_rect();
+                i.pointer.latest_pos().map(|p| !r.shrink(2.0).contains(p)).unwrap_or(false) && i.pointer.primary_down()
+            });
+            if outside {
+                if let Some(d) = egui::DragAndDrop::take_payload::<crate::edit::LibDrag>(ctx) {
+                    self.pending_drag = Some(d.0.clone());
+                }
+            }
+        }
+        self.handle_keys(ctx);
+        self.tick(ctx);
+        crate::edit::tick(self, ctx);
+        self.pump_compress(ctx);
+
+        crate::ui::draw(self, ctx);
+
+        // Vista stillingar ef þær breyttust.
+        if self.settings_check.elapsed() > Duration::from_secs(1) && self.screenshot.is_none() {
+            self.settings_check = Instant::now();
+            let j = self.settings.to_json();
+            if j != self.saved_settings {
+                Settings::save_json(&j);
+                self.saved_settings = j;
+            }
+        }
+
+        // --screenshot <skrá>: teikna um 120 ramma, vista mynd og loka.
+        if let Some(path) = self.screenshot.clone() {
+            ctx.request_repaint();
+            // Án vsync teiknast rammarnir hratt, svo líka er beðið í a.m.k. 2 s og eftir að
+            // opna myndbandið birtist (í mesta lagi 20 s).
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let waited = START.get_or_init(Instant::now).elapsed();
+            let video_ready = self.player.as_ref().map_or(true, |p| p.texture.is_some());
+            let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20));
+            if self.frame_count >= 120 && ready && !self.screenshot_sent {
+                self.screenshot_sent = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            }
+            let shot = ctx.input(|i| {
+                i.raw.events.iter().find_map(|e| match e {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(img) = shot {
+                let [w, h] = img.size;
+                let mut buf = Vec::with_capacity(w * h * 4);
+                for p in &img.pixels {
+                    buf.extend_from_slice(&p.to_array());
+                }
+                if let Some(d) = path.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = image::save_buffer(&path, &buf, w as u32, h as u32, image::ExtendedColorType::Rgba8);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if waited > Duration::from_secs(60) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+}

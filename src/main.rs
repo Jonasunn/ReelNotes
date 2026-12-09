@@ -1,0 +1,198 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod audio;
+mod browser;
+mod compress;
+mod compress_ui;
+mod edit;
+mod i18n;
+mod export;
+mod library;
+mod media;
+mod panels;
+mod review;
+mod settings;
+mod ui;
+
+use std::path::PathBuf;
+
+pub use eframe::egui;
+
+pub struct Args {
+    pub screenshot: Option<PathBuf>,
+    pub open: Option<PathBuf>,
+    pub frame: Option<i64>,
+    pub folder: Option<String>,
+    pub user: Option<String>,
+    pub play: bool,
+    pub export: Option<PathBuf>,
+    /// `--lang en` eða `--lang is`: tungumál fyrir þessa keyrslu.
+    pub lang: Option<i18n::Lang>,
+    /// `--browse <mappa>`: opna þessa möppu í safninu (heimamappan helst óbreytt).
+    pub browse: Option<PathBuf>,
+    /// `--compress <forstilling>`: þjappa `--open` myndbandinu án glugga.
+    pub compress: Option<String>,
+    pub out: Option<PathBuf>,
+    pub overwrite: bool,
+    /// `--show-compress`: opna gluggann „Þjappa myndbandi“ fyrir `--open` myndbandið.
+    pub show_compress: bool,
+    /// `--edit <myndband>` (má endurtaka): opnar klippiflipann með þessum klippum.
+    pub edit: Vec<PathBuf>,
+    /// `--render <út.mp4>` með `--edit`: setur klippurnar saman án glugga.
+    pub render: Option<PathBuf>,
+}
+
+fn parse_args() -> Args {
+    let mut args = Args {
+        screenshot: None,
+        open: None,
+        frame: None,
+        folder: None,
+        user: None,
+        play: false,
+        export: None,
+        lang: None,
+        browse: None,
+        compress: None,
+        out: None,
+        overwrite: false,
+        show_compress: false,
+        edit: Vec::new(),
+        render: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--screenshot" => args.screenshot = it.next().map(PathBuf::from),
+            // `-o <skrá>` opnar skrá.
+            "-o" | "--open" => args.open = it.next().map(PathBuf::from),
+            "--frame" => args.frame = it.next().and_then(|s| s.parse().ok()),
+            // Fyrir uppsetningu á vinnustað: flýtileið getur gefið möppu og nafn.
+            "--folder" => args.folder = it.next(),
+            "--play" => args.play = true,
+            // Býr til breytingalista án glugga: --open <myndband> --export <skrá.html>
+            "--export" => args.export = it.next().map(PathBuf::from),
+            "--user" => args.user = it.next(),
+            "--lang" => {
+                args.lang = it.next().map(|l| if l.eq_ignore_ascii_case("en") { i18n::Lang::En } else { i18n::Lang::Is })
+            }
+            "--browse" => args.browse = it.next().map(PathBuf::from),
+            "--compress" => args.compress = it.next(),
+            "--out" => args.out = it.next().map(PathBuf::from),
+            "--overwrite" => args.overwrite = true,
+            "--show-compress" => args.show_compress = true,
+            "--edit" => {
+                if let Some(p) = it.next() {
+                    args.edit.push(PathBuf::from(p));
+                }
+            }
+            "--render" => args.render = it.next().map(PathBuf::from),
+            other if !other.starts_with('-') => args.open = Some(PathBuf::from(other)),
+            _ => {}
+        }
+    }
+    args
+}
+
+fn headless_export(args: &Args, out: &std::path::Path) -> Result<(), String> {
+    let video = args.open.as_ref().ok_or("--export þarf --open <myndband>")?;
+    let s = settings::Settings::load();
+    i18n::set(s.language);
+    let tools = media::Tools::find(&s.ffmpeg_dir).ok_or("ffmpeg fannst ekki")?;
+    let info = media::probe(&tools, video)?;
+    let folder = args.folder.clone().unwrap_or(s.shared_folder.clone());
+    let root = if folder.trim().is_empty() { None } else { Some(PathBuf::from(folder)) };
+    let me = args.user.clone().unwrap_or(s.user_name.clone());
+    let review = review::Review::open(video, root.as_deref(), &me);
+    let notes = review
+        .all_notes()
+        .into_iter()
+        .map(|n| {
+            let (d, by) = review.note_status(&n.id);
+            (n, d, by)
+        })
+        .collect();
+    let info2 = info.clone();
+    let mode = s.time_display;
+    let job = export::ExportJob {
+        tools,
+        title: video.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
+        status: app::status_text(&review.state()),
+        info,
+        notes,
+        strokes: review.all_strokes(),
+        timecode: Box::new(move |f| app::fmt_frame(f, &info2, mode)),
+    };
+    export::write_html(job, out).map(|_| ())
+}
+
+fn main() -> eframe::Result<()> {
+    let args = parse_args();
+    if let Some(preset) = args.compress.clone() {
+        let Some(video) = args.open.clone() else {
+            eprintln!("Notkun: --compress <forstilling> --open <myndband> (--out <skrá> | --overwrite)");
+            std::process::exit(2);
+        };
+        match compress_ui::headless(&preset, &video, args.out.clone(), args.overwrite) {
+            Ok(m) => {
+                println!("{m}");
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Some(out) = args.render.clone() {
+        let s = settings::Settings::load();
+        let r = media::Tools::find(&s.ffmpeg_dir)
+            .ok_or_else(|| "ffmpeg fannst ekki".to_string())
+            .and_then(|tl| edit::headless_render(&tl, &args.edit, &out));
+        match r {
+            Ok(()) => {
+                println!("{}", out.display());
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Some(out) = args.export.clone() {
+        if let Err(e) = headless_export(&args, &out) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    let screenshot_mode = args.screenshot.is_some();
+    let mut viewport = egui::ViewportBuilder::default()
+            .with_title(if args.lang.unwrap_or(settings::Settings::load().language) == i18n::Lang::En { "ReelNotes – video review" } else { "ReelNotes – myndbandarýni" })
+            .with_inner_size([1440.0, 880.0])
+            .with_min_inner_size([900.0, 560.0]);
+    if screenshot_mode {
+        viewport = viewport.with_active(false);
+        #[cfg(target_os = "windows")]
+        { viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom); }
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        // Á Mac bíður lóðrétt samstilling (vsync) endalaust ef glugginn er hulinn öðrum
+        // gluggum, svo skjámyndaprófið slekkur á henni til að halda áfram að teikna.
+        vsync: !screenshot_mode,
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(move |builder| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS;
+            if screenshot_mode { builder.with_activate_ignoring_other_apps(false); }
+        })),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Rýnir",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::RynirApp::new(cc, args)))),
+    )
+}

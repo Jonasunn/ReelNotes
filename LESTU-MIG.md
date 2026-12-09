@@ -1,0 +1,84 @@
+# ReelNotes – uppsetning á vinnustað (Windows og Mac)
+
+## Hvernig þetta virkar
+* Öll myndbönd eru í einni sameiginlegri möppu á netþjóninum.
+* Hver starfsmaður opnar ReelNotes og velur sömu möppu (á Windows t.d. `\\netthjonn\Myndbond`,
+  á Mac t.d. `/Volumes/Myndbond` eftir að drifið er tengt í Finder með *Go → Connect to Server*).
+* Hvert myndband á **eina sameiginlega athugasemdaskrá** sem allir lesa og skrifa í:
+  `_athugasemdir\<nafn myndbandsins>.json` í sömu möppu og myndbandið. Þar eru
+  athugasemdir, teikningar, „Lokið“-merki og **Samþykkt** frá öllum.
+* Skráin liggur alltaf við hlið myndbandsins, svo allar tölvur nota sömu skrána, sama hvaða
+  möppu hver og einn valdi í safninu eða hvort myndbandið var opnað beint.
+* Þegar einhver vistar er skráin læst í brot úr sekúndu, nýjasta útgáfan lesin, breytingunni
+  bætt við og skráin skrifuð aftur. Því geta margir vistað samtímis án þess að neitt glatist.
+  Ef netið dettur út bíða breytingarnar og eru vistaðar um leið og samband næst.
+* ReelNotes les breytingar annarra á 3 sekúndna fresti og birtir tilkynningu neðst til hægri.
+* Athugasemdir úr eldri útgáfu (ein skrá á hvern starfsmann) eru færðar sjálfkrafa yfir í
+  sameiginlegu skrána næst þegar myndbandið er opnað. Gömlu skrárnar eru ekki snertar.
+* Allar tölvur þurfa að vera með sömu útgáfu af ReelNotes.
+
+## Safnið – eins og Explorer / Finder
+* Efst í safninu eru **til baka**, **áfram** og **upp um möppu** (líka Alt+← / Alt+→ / Alt+↑;
+  á Mac Cmd+[ / Cmd+] / Cmd+↑) og **slóðareitur**.
+* **Líma slóð:** afritaðu slóð úr Explorer (t.d. *Afrita sem slóð* / *Copy as path*) eða Finder
+  (*Option+Cmd+C*), límdu hana í slóðareitinn og ýttu á Enter. Það má líka ýta á Ctrl+V hvar sem
+  er í ReelNotes (utan textareita), eða draga möppu eða myndband inn í gluggann. Ef slóðin vísar á
+  myndband opnast mappan þess og myndbandið líka.
+* Slóð frá Windows (`Y:\Verk\…`) virkar líka á Mac og öfugt, ef sami hluti slóðarinnar finnst
+  undir heimamöppunni.
+* Undir slóðareitnum er **möppuslóðin**: smelltu á möppu til að fara þangað. Húsið fer í
+  heimamöppuna (þá sem valin var með „Mappa…“ eða í uppsetningu).
+* **Stjarnan** festir möppuna í flýtileiðir (eins og hliðarstikan í Finder).
+* Möppur birtast fyrst, með fjölda myndbanda og opinna athugasemda; svo myndböndin, sem birtast
+  eins og áður. Hægrismelltu til að *Afrita slóð* eða *Sýna í Explorer / Finder*.
+* **Draga út:** gríptu myndband í safninu og dragðu það yfir í Explorer/Finder, tölvupóst,
+  Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
+* Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
+
+## Klippa – setja klippur saman
+Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og **Klippa**.
+1. Í **Klippa**: dragðu myndbönd úr safninu niður á tímalínuna (eða tvísmelltu á þau /
+   hægrismelltu → *Setja á tímalínuna*).
+2. Dragðu klippu til hliðar til að breyta röðinni. Dragðu enda klippu til að stytta hana.
+3. Settu spilunarlínuna þar sem á að skera og ýttu á **S** (eða *Klippa hér*). Veldu
+   óþarfa bút og ýttu á **Delete**. Ctrl+Z afturkallar.
+4. Smelltu á **Flytja út myndband…** og veldu nafn. ffmpeg setur allt saman í eina MP4-skrá
+   (H.264 + AAC) í stærð og rammahraða fyrstu klippunnar; mappan opnast þegar það er búið.
+
+Upprunalegu skrárnar breytast aldrei. Tímalínan geymist á tölvunni þinni á milli keyrslna.
+
+## Tungumál
+ReelNotes er bæði á íslensku og ensku. Veldu í valmyndinni **🌐 Íslenska / English**, í
+**Stillingum** eða á upphafsskjánum. Hver notandi velur fyrir sig; athugasemdirnar sjálfar
+breytast ekki.
+
+## Ferlið
+1. Yfirlesari opnar myndband, stöðvar á ramma, teiknar og skrifar hvað þarf að breyta.
+   Í „Til:“ má velja hver á að laga (t.d. klipparann). Viðkomandi fær tilkynningu og
+   myndbandið birtist undir **Til mín** í safninu.
+2. Klipparinn lagar og hakar við **Lokið** við hverja athugasemd.
+3. Þegar allt er lagað stendur „Allt lagað – tilbúið til samþykktar“ og sá sem ber ábyrgð
+   smellir á **Samþykkt**. Allir sjá græna merkið strax.
+4. Ef einhver skrifar nýja athugasemd eftir samþykkt opnast ferlið sjálfkrafa aftur.
+
+## Uppsetning
+**Windows:** keyrðu `ReelNotes-Setup.exe` á hverri tölvu (í möppunni `dist`). Það þarf ekki
+stjórnandaréttindi; ffmpeg fylgir með, og flýtileið kemur í upphafsvalmyndina (og á skjáborðið
+ef hakað er við). Í uppsetningunni má gefa upp sameiginlegu möppuna, t.d.
+`\\netthjonn\Myndbond`; þá opnar ReelNotes hana sjálfkrafa. ReelNotes er fjarlægður í
+*Stillingar → Forrit*.
+
+Uppsetning á margar tölvur í einu, án glugga:
+`ReelNotes-Setup.exe /SILENT /MAPPA="\\netthjonn\Myndbond"`
+
+Til að smíða uppsetningarforritið aftur: settu upp Inno Setup (`winget install JRSoftware.InnoSetup`)
+og keyrðu `packaging\build-installer.ps1`.
+
+**Mac:** Uppsetningarskráin er `dist/ReelNotes.dmg` (virkar á M1–M4 og Intel, macOS 11+; ffmpeg
+fylgir, svo ekkert annað þarf). Opnaðu hana á hverri Mac-tölvu og dragðu ReelNotes yfir í
+Applications. Fyrsta skiptið þarf að leyfa forritið í *System Settings → Privacy & Security →
+Open Anyway* (eða hægrismella → Open á eldri macOS). Nánar í `packaging/MAC-LEIDBEININGAR.md`,
+sem fylgir líka með í dmg-skránni sem „Lestu mig“.
+Til að smíða nýja dmg-skrá á Mac: `sh packaging/build-mac.sh`.
+
+Flýtileið fyrir alla: `ReelNotes --folder "\\netthjonn\Myndbond"` stillir möppuna sjálfkrafa.

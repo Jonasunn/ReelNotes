@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>ReelNotes</string>
+  <key>CFBundleDisplayName</key><string>ReelNotes</string>
+  <key>CFBundleIdentifier</key><string>is.vinnustadur.rynir</string>
+  <key>CFBundleExecutable</key><string>rynir</string>
+  <key>CFBundleIconFile</key><string>ReelNotes</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.2.1</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleDevelopmentRegion</key><string>is</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSNetworkVolumesUsageDescription</key><string>ReelNotes opnar myndbönd og athugasemdir á sameiginlega netdrifinu.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>ReelNotes opnar myndbönd af ytri diskum.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>ReelNotes opnar myndbönd sem liggja á skjáborðinu.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>ReelNotes opnar myndbönd í skjalamöppunni.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>ReelNotes opnar myndbönd í niðurhalsmöppunni.</string>
+</dict>
+</plist>

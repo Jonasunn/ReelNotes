@@ -1,0 +1,29 @@
+# Build output
+/target/
+/dist/
+
+# Screenshots and local test videos (may contain private folder names and notes)
+/shots/
+/testmedia/
+
+# ffmpeg binaries are downloaded separately (large, and under their own licence)
+/packaging/mac-ffmpeg/
+/packaging/win-ffmpeg/
+ffmpeg
+ffprobe
+*.exe
+
+# Local research notes, not part of the program
+/MECHANICS.md
+/mechanics.json
+
+# Leftover scratch file
+/src/app_test.txt
+
+# Editor and OS clutter
+.DS_Store
+Thumbs.db
+*.bak
+*.swp
+.vscode/
+.idea/
