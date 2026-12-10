@@ -22,12 +22,14 @@ chrono = "0.4"
 unicode-normalization = "0.1"
 
 # Draga skrár út úr Rýni í önnur forrit (Finder/Explorer o.fl.).
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-drag = "2.1"
+[target.'cfg(target_os = "macos")'.dependencies.drag]
+version = "2.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = "0.6"
+# Dráttur út á Windows með skeljaraðgerðum Windows (virkar líka á netdrifum).
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"

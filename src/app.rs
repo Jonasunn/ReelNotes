@@ -1350,42 +1350,66 @@ impl RynirApp {
     /// Byrjar drátt á skrá út úr glugganum með dráttarkerfi stýrikerfisins.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn start_os_drag(&mut self, frame: &eframe::Frame, path: PathBuf) {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
-        #[cfg(windows)]
-        let path = {
-            // canonicalize gefur \\?\-slóðir á Windows, sem Explorer skilur ekki alltaf.
-            let s = path.display().to_string();
-            match s.strip_prefix(r"\\?\UNC\") {
-                Some(rest) => PathBuf::from(format!(r"\\{rest}")),
-                None => PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s)),
-            }
-        };
         let done = self.drag_done.clone();
-        // Á Windows keyrir drátturinn eigin skilaboðalykkju. Ef glugginn fær WM_PAINT á meðan
-        // kallar winit aftur í forritið inni í sama kalli og hættir („re-entrant“). Því er
-        // WM_PAINT gleypt á meðan dregið er og glugginn teiknaður aftur þegar því lýkur.
+        let finish = |ok: bool| {
+            let _ = ok;
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        };
+
         #[cfg(windows)]
-        let test = std::env::var("RYNIR_TEST_REPAINT").ok();
-        #[cfg(windows)]
-        let _guard = if test.as_deref() == Some("noguard") { None } else { win_drag::PaintGuard::new(frame) };
-        // Prófun: þvinga WM_PAINT eins og gerist á meðan dregið er (hrundi áður).
-        #[cfg(windows)]
-        if test.is_some() {
-            win_drag::force_paint(frame);
-            win_drag::release_soon(frame);
+        {
+            // Slóðin er notuð eins og hún birtist (t.d. Y:\…). Ef hún er breytt í \\netþjónn\…
+            // getur skel Windows ekki alltaf undirbúið hana (gerðist á netdrifum).
+            let path = std::path::absolute(&path).unwrap_or(path);
+            let path = {
+                let s = path.display().to_string();
+                match s.strip_prefix(r"\\?\UNC\") {
+                    Some(rest) => PathBuf::from(format!(r"\\{rest}")),
+                    None => PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s)),
+                }
+            };
+            // Prófun án músar: aðeins undirbúa dráttinn (aldrei sleppa skrá neins staðar).
+            if let Ok(out) = std::env::var("RYNIR_TEST_DRAG_OUT") {
+                let r = win_drag::prepare(&path).map(|_| ());
+                let _ = std::fs::write(out, format!("{}\n{:?}\n", path.display(), r));
+                finish(r.is_ok());
+                return;
+            }
+            // Á meðan dregið er keyrir Windows eigin skilaboðalykkju; þá er WM_PAINT gleypt
+            // svo glugginn biðji ekki endalaust um að teikna sig aftur.
+            let _guard = win_drag::PaintGuard::new(frame);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| win_drag::shell_drag(frame, &path)));
+            let ok = matches!(r, Ok(Ok(())));
+            if !ok {
+                let why = match r {
+                    Ok(Err(e)) => e,
+                    _ => "óvænt villa".to_string(),
+                };
+                self.toast(
+                    crate::tf!("Ekki tókst að draga skrána: {why}", "Couldn't drag the file: {why}"),
+                    true,
+                    None,
+                );
+            }
+            finish(ok);
         }
-        // Ef eitthvað bregst inni í dráttarkóðanum má forritið ekki hrynja.
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            drag::start_drag(
-                frame,
-                drag::DragItem::Files(vec![path]),
-                drag::Image::Raw(drag_icon_png()),
-                move |_result, _pos| done.store(true, std::sync::atomic::Ordering::SeqCst),
-                drag::Options::default(),
-            )
-        }));
-        if !matches!(res, Ok(Ok(()))) {
-            self.drag_done.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        #[cfg(target_os = "macos")]
+        {
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            let d2 = done.clone();
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                drag::start_drag(
+                    frame,
+                    drag::DragItem::Files(vec![path]),
+                    drag::Image::Raw(drag_icon_png()),
+                    move |_result, _pos| d2.store(true, std::sync::atomic::Ordering::SeqCst),
+                    drag::Options::default(),
+                )
+            }));
+            if !matches!(r, Ok(Ok(()))) {
+                finish(false);
+            }
         }
     }
 }
@@ -1408,31 +1432,37 @@ mod win_drag {
         DefSubclassProc(hwnd, msg, w, l)
     }
 
-    /// Til prófunar: sendir glugganum WM_PAINT strax.
-    pub fn force_paint(frame: &eframe::Frame) {
-        let Some(Ok(RawWindowHandle::Win32(h))) = frame.window_handle().ok().map(|w| Ok::<_, ()>(w.as_raw())) else { return };
-        let hwnd = h.hwnd.get() as HWND;
+    /// Býr til gagnahlut skeljarinnar fyrir skrána (sama og Explorer notar þegar dregið er).
+    pub fn prepare(path: &std::path::Path) -> Result<windows::Win32::System::Com::IDataObject, String> {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Com::{IBindCtx, IDataObject};
+        use windows::Win32::System::Ole::OleInitialize;
+        use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
         unsafe {
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-            windows_sys::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+            // Venjulega þegar gert af winit; S_FALSE ef svo er.
+            let _ = OleInitialize(None);
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>)
+                .map_err(|e| format!("{} ({})", e.message(), path.display()))?;
+            item.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject).map_err(|e| e.message().to_string())
         }
     }
 
-    /// Til prófunar: sendir „músarhnappi sleppt“ eftir hálfa sekúndu svo drátturinn klárist án músar.
-    pub fn release_soon(frame: &eframe::Frame) {
-        let Ok(w) = frame.window_handle() else { return };
-        let RawWindowHandle::Win32(h) = w.as_raw() else { return };
-        let hwnd = h.hwnd.get();
-        std::thread::spawn(move || {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONUP, WM_MOUSEMOVE};
-            for _ in 0..20 {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                unsafe {
-                    PostMessageW(hwnd as HWND, WM_MOUSEMOVE, 0, 0);
-                    PostMessageW(hwnd as HWND, WM_LBUTTONUP, 0, 0);
-                }
-            }
-        });
+    /// Dregur skrána út með dráttarkerfi skeljarinnar. Aðeins afritun eða flýtileið er
+    /// leyfð, svo skráin getur aldrei færst af sameiginlega drifinu.
+    pub fn shell_drag(frame: &eframe::Frame, path: &std::path::Path) -> Result<(), String> {
+        use windows::Win32::Foundation::HWND as WHWND;
+        use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY, DROPEFFECT_LINK};
+        use windows::Win32::UI::Shell::SHDoDragDrop;
+        let data = prepare(path)?;
+        let RawWindowHandle::Win32(h) = frame.window_handle().map_err(|e| e.to_string())?.as_raw() else {
+            return Err("no window".into());
+        };
+        let hwnd = WHWND(h.hwnd.get() as *mut core::ffi::c_void);
+        unsafe {
+            SHDoDragDrop(hwnd, &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_LINK)
+                .map(|_| ())
+                .map_err(|e| e.message().to_string())
+        }
     }
 
     /// Gleypir WM_PAINT á meðan hann lifir.
@@ -1458,7 +1488,7 @@ mod win_drag {
 }
 
 /// Lítil mynd sem fylgir bendlinum meðan dregið er (blár spilunarþríhyrningur á dökku).
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn drag_icon_png() -> Vec<u8> {
     static PNG: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     PNG.get_or_init(|| {
