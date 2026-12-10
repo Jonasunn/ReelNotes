@@ -1,7 +1,10 @@
 //! Athugasemdir og teikningar fyrir eitt myndband, geymdar í EINNI sameiginlegri
 //! skrá sem allir notendur lesa og skrifa:
 //!
-//!   <mappa myndbandsins>/_athugasemdir/<nafn myndbandsins>.json
+//!   <mappa myndbandsins>/_ReelNotes/<nafn myndbandsins>.json
+//!
+//! (Eldri útgáfur notuðu möppuna `_athugasemdir`; athugasemdir þaðan eru lesnar og
+//! færðar sjálfkrafa yfir í `_ReelNotes` þegar myndbandið er opnað.)
 //!
 //! Skráin liggur alltaf við hlið myndbandsins, svo allar tölvur finna sömu skrána,
 //! sama hvaða möppu hver og einn valdi í safninu (eða hvort skráin var opnuð beint).
@@ -20,7 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Mappa við hlið myndbandanna sem geymir athugasemdaskrárnar.
-pub const REVIEW_DIR_NAME: &str = "_athugasemdir";
+pub const REVIEW_DIR_NAME: &str = "_ReelNotes";
+/// Nafn möppunnar í eldri útgáfum; lesin og flutt yfir í `REVIEW_DIR_NAME`.
+pub const OLD_REVIEW_DIR_NAME: &str = "_athugasemdir";
 /// Útgáfa skráarsniðsins (1 = ein skrá á notanda, 2 = ein sameiginleg skrá).
 const FILE_VERSION: u32 = 2;
 /// Hversu lengi er beðið eftir að önnur tölva ljúki vistun áður en hætt er í bili.
@@ -341,6 +346,13 @@ pub fn review_file_for(video: &Path) -> PathBuf {
     parent.join(REVIEW_DIR_NAME).join(format!("{name}.json"))
 }
 
+/// Sameiginlega skráin eins og eldri útgáfur geymdu hana (`_athugasemdir`).
+fn old_review_file_for(video: &Path) -> PathBuf {
+    let file = review_file_for(video);
+    let name = file.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    video.parent().unwrap_or(Path::new(".")).join(OLD_REVIEW_DIR_NAME).join(name)
+}
+
 fn rel_key(video: &Path, root: &Path) -> Option<String> {
     let rel = video.strip_prefix(root).ok()?;
     let key: Vec<String> = rel
@@ -369,7 +381,7 @@ fn legacy_dirs(video: &Path, root: Option<&Path>) -> Vec<PathBuf> {
     }
     for base in bases {
         if let Some(key) = rel_key(video, base) {
-            let d = base.join(REVIEW_DIR_NAME).join(key);
+            let d = base.join(OLD_REVIEW_DIR_NAME).join(key);
             if d.is_dir() && !out.contains(&d) {
                 out.push(d);
             }
@@ -402,8 +414,14 @@ fn strip_bom(t: &str) -> &str {
 /// Aðgerðir sem flytja gögn eldra sniðsins yfir í sameiginlegu skrána.
 fn legacy_ops(video: &Path, root: Option<&Path>) -> Vec<Op> {
     let mut ops = Vec::new();
-    for dir in legacy_dirs(video, root) {
-        for p in json_files(&dir) {
+    // Elsta sniðið (ein skrá á notanda) og sameiginlega skráin í `_athugasemdir`.
+    let mut files: Vec<PathBuf> = legacy_dirs(video, root).iter().flat_map(|d| json_files(d)).collect();
+    let old_shared = old_review_file_for(video);
+    if old_shared.is_file() {
+        files.push(old_shared);
+    }
+    {
+        for p in files {
             let Ok(text) = std::fs::read_to_string(&p) else { continue };
             let Ok(f) = serde_json::from_str::<LegacyUserFile>(strip_bom(&text)) else { continue };
             ops.extend(f.deleted.into_iter().map(Op::Delete));
@@ -995,7 +1013,7 @@ mod tests {
         let sub = root.join("Scene");
         std::fs::create_dir_all(&sub).unwrap();
         let video = sub.join("clip.mov");
-        let legacy = root.join(REVIEW_DIR_NAME).join("Scene__clip.mov");
+        let legacy = root.join(OLD_REVIEW_DIR_NAME).join("Scene__clip.mov");
         std::fs::create_dir_all(&legacy).unwrap();
         std::fs::write(
             legacy.join("Anna.json"),
@@ -1008,6 +1026,30 @@ mod tests {
         assert_eq!(shared.version, FILE_VERSION);
         // Safnlistinn sér það líka.
         assert_eq!(summarize_video(&video, Some(&root), "Siggi").total, 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn notes_in_the_old_athugasemdir_folder_move_to_reelnotes() {
+        let root = test_root("rename");
+        let video = root.join("clip.mov");
+        let old = root.join(OLD_REVIEW_DIR_NAME);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(
+            old.join("clip.mov.json"),
+            r#"{"version":2,"video":"clip.mov","notes":[{"id":"Anna-1","author":"Anna","created":5,"frame":3,"text":"Gamla mappan"}],"status":[{"note_id":"Anna-1","done":true,"by":"Siggi","at":9}]}"#,
+        )
+        .unwrap();
+        // Safnlistinn sér gömlu athugasemdina strax.
+        assert_eq!(summarize_video(&video, Some(&root), "Siggi").total, 1);
+        let r = Review::open(&video, Some(&root), "Siggi");
+        assert_eq!(ids(&r), vec!["Anna-1"]);
+        assert_eq!(r.file, root.join(REVIEW_DIR_NAME).join("clip.mov.json"));
+        let shared = read_doc(&r.file).unwrap();
+        assert_eq!(shared.notes.len(), 1);
+        assert_eq!(shared.status.len(), 1);
+        // Gamla skráin er ekki snert.
+        assert!(old.join("clip.mov.json").is_file());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

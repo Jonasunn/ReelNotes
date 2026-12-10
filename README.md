@@ -22,7 +22,8 @@ Interface in **English** and **Icelandic**.
 - Draw on frames: brush, arrow, circle, rectangle, line, text, laser pointer, eraser; colours and
   line widths; undo/redo.
 - Notes on frames, addressed to people (`@name`), marked done, and an **Approve** button.
-- Shared notes: one JSON file per video in a `_athugasemdir` folder beside it. Safe when many
+- Shared notes: one JSON file per video in a `_ReelNotes` folder beside it (notes from older
+  versions in `_athugasemdir` are picked up automatically). Safe when many
   people save at once (short file lock, merge, retry), and picks up others' changes every 3 s.
 - Export a change list as HTML with frame pictures.
 - Compress videos with ffmpeg presets.

@@ -5,7 +5,7 @@
 * Hver starfsmaður opnar ReelNotes og velur sömu möppu (á Windows t.d. `\\netthjonn\Myndbond`,
   á Mac t.d. `/Volumes/Myndbond` eftir að drifið er tengt í Finder með *Go → Connect to Server*).
 * Hvert myndband á **eina sameiginlega athugasemdaskrá** sem allir lesa og skrifa í:
-  `_athugasemdir\<nafn myndbandsins>.json` í sömu möppu og myndbandið. Þar eru
+  `_ReelNotes\<nafn myndbandsins>.json` í sömu möppu og myndbandið. Þar eru
   athugasemdir, teikningar, „Lokið“-merki og **Samþykkt** frá öllum.
 * Skráin liggur alltaf við hlið myndbandsins, svo allar tölvur nota sömu skrána, sama hvaða
   möppu hver og einn valdi í safninu eða hvort myndbandið var opnað beint.
@@ -13,9 +13,11 @@
   bætt við og skráin skrifuð aftur. Því geta margir vistað samtímis án þess að neitt glatist.
   Ef netið dettur út bíða breytingarnar og eru vistaðar um leið og samband næst.
 * ReelNotes les breytingar annarra á 3 sekúndna fresti og birtir tilkynningu neðst til hægri.
-* Athugasemdir úr eldri útgáfu (ein skrá á hvern starfsmann) eru færðar sjálfkrafa yfir í
-  sameiginlegu skrána næst þegar myndbandið er opnað. Gömlu skrárnar eru ekki snertar.
-* Allar tölvur þurfa að vera með sömu útgáfu af ReelNotes.
+* Athugasemdir úr eldri útgáfum (mappan `_athugasemdir`, eða ein skrá á hvern starfsmann) eru
+  færðar sjálfkrafa yfir í `_ReelNotes` næst þegar myndbandið er opnað. Gömlu skrárnar eru ekki
+  snertar og má eyða þegar allir eru komnir með nýju útgáfuna.
+* Allar tölvur þurfa að vera með sömu útgáfu af ReelNotes. Athugasemdir sem eldri útgáfa skrifar
+  í `_athugasemdir` eftir að nýja útgáfan er komin sjást ekki fyrr en myndbandið er opnað aftur.
 
 ## Safnið – eins og Explorer / Finder
 * Efst í safninu eru **til baka**, **áfram** og **upp um möppu** (líka Alt+← / Alt+→ / Alt+↑;

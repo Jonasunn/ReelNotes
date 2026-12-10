@@ -103,7 +103,11 @@ pub struct Listing {
 }
 
 fn hidden_name(name: &str) -> bool {
-    name.starts_with('.') || name == REVIEW_DIR_NAME || name.starts_with('$') || name.starts_with("~$")
+    name.starts_with('.')
+        || name == REVIEW_DIR_NAME
+        || name == crate::review::OLD_REVIEW_DIR_NAME
+        || name.starts_with('$')
+        || name.starts_with("~$")
 }
 
 pub fn list_dir(dir: PathBuf, root: Option<PathBuf>, me: String) -> Listing {
