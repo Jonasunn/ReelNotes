@@ -1,13 +1,14 @@
 # Builds the install files and attaches them to a GitHub release.
 #
 # How to use: on GitHub go to Releases → "Draft a new release", type a new tag such as
-# v0.2.0, and click "Publish release". After about 15 minutes the files appear under the release:
+# v0.3.0, and click "Publish release". After about 15 minutes the files appear under the release:
 #   ReelNotes-Setup.exe            – Windows installer (ffmpeg included)
 #   ReelNotes-Windows-portable.zip – Windows, no installation needed
 #   ReelNotes.dmg                  – macOS, Apple Silicon and Intel (ffmpeg included)
 #
-# It can also be started by hand under Actions → "Build install files" → "Run workflow";
-# the files are then kept as downloadable artifacts of that run.
+# It can also be started by hand under Actions → "Build install files" → "Run workflow".
+# Type an existing release tag (e.g. v0.2.2) to (re)build and attach files to that release,
+# and choose which platform to build. Without a tag the files are only kept as artifacts.
 
 name: Build install files
 
@@ -15,12 +16,28 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to attach the files to (e.g. v0.2.2). Leave empty to only build."
+        required: false
+        default: ""
+      platform:
+        description: "What to build"
+        type: choice
+        options: [both, mac, windows]
+        default: both
 
 permissions:
   contents: write
 
+env:
+  # Tag of the release the files belong to: the pushed tag, or the one typed in by hand.
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  ATTACH: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '' }}
+
 jobs:
   windows:
+    if: ${{ inputs.platform != 'mac' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +45,7 @@ jobs:
       - name: Version number
         shell: pwsh
         run: |
-          $v = "${{ github.ref_name }}"
+          $v = "$env:RELEASE_TAG"
           if ($v -notmatch '^v\d+(\.\d+){0,3}$') { $v = "v0.0.0" }
           "APP_VERSION=$($v.TrimStart('v'))" | Out-File -Append $env:GITHUB_ENV
 
@@ -49,7 +66,8 @@ jobs:
       - name: Inno Setup
         shell: pwsh
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $have = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $have) { choco install innosetup -y --no-progress }
 
       - name: Build installer
         shell: pwsh
@@ -66,10 +84,11 @@ jobs:
             dist/ReelNotes-Setup.exe
             dist/ReelNotes-Windows-portable.zip
 
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach to release (with download and code signing notes)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           append_body: true
           body: |
 
@@ -81,14 +100,25 @@ jobs:
             dist/ReelNotes-Setup.exe
             dist/ReelNotes-Windows-portable.zip
 
+      - name: Attach to existing release (started by hand)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && inputs.release_tag != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: |
+            dist/ReelNotes-Setup.exe
+            dist/ReelNotes-Windows-portable.zip
+
   macos:
-    runs-on: macos-14
+    if: ${{ inputs.platform != 'windows' }}
+    # macos-latest is an Apple Silicon machine; the app is built for Apple Silicon and Intel.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Version number
         run: |
-          v="${{ github.ref_name }}"
+          v="$RELEASE_TAG"
           case "$v" in v[0-9]*) ;; *) v="v0.0.0" ;; esac
           echo "APP_VERSION=${v#v}" >> "$GITHUB_ENV"
 
@@ -99,7 +129,7 @@ jobs:
           for a in arm64 amd64; do
             mkdir -p "$T/$a"
             for t in ffmpeg ffprobe; do
-              curl -sSL -o "$T/$a/$t.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$a/release/$t.zip"
+              curl -fsSL --retry 3 -o "$T/$a/$t.zip" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$a/release/$t.zip"
               unzip -oq "$T/$a/$t.zip" -d "$T/$a"
             done
           done
@@ -118,7 +148,8 @@ jobs:
           path: dist/ReelNotes.dmg
 
       - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: ${{ env.ATTACH == 'true' }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           files: dist/ReelNotes.dmg
