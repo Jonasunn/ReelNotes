@@ -45,7 +45,9 @@ Get the latest version under **[Releases](../../releases/latest)**:
 | `ReelNotes-Windows-portable.zip` | Windows without installing – unzip and run `ReelNotes.exe` |
 | `ReelNotes.dmg` | macOS 11+, Apple Silicon and Intel (ffmpeg included) |
 
-The programs are not signed by Microsoft or Apple, so the first start shows a warning:
+Windows code signing: free code signing provided by SignPath.io, certificate by SignPath
+Foundation (see [Code signing policy](#code-signing-policy)). Until a version is signed, and on
+macOS where the app is not signed by Apple, the first start may show a warning:
 on Windows click **More info → Run anyway**; on a Mac open *System Settings → Privacy & Security*
 and click **Open Anyway**.
 
@@ -102,6 +104,29 @@ The program is `target/release/rynir-desktop` (`.exe` on Windows).
 | `--edit a.mp4 --edit b.mp4 --render out.mp4` | Join clips into one file without a window |
 | `--compress <preset> --open <video> --out <file>` | Compress without a window |
 | `--lang en` / `--lang is` | Interface language |
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+The Windows files on the [Releases](../../releases) page (`ReelNotes-Setup.exe` and
+`ReelNotes.exe` inside the portable zip) are built from this repository by GitHub Actions
+(the *Build install files* workflow) and signed through the SignPath Foundation.
+
+Team roles:
+
+- Committers and reviewers: [Jonasunn](https://github.com/Jonasunn)
+- Approvers: [Jonasunn](https://github.com/Jonasunn)
+
+Every release must be approved by an approver before it is signed.
+
+### Privacy
+
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. ReelNotes only reads and writes
+video and note files in the folders you choose (for example a shared network drive). The
+"Buy the author a coffee" button opens a web page in your browser only when you click it.
 
 ## Support
 
