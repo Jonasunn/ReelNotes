@@ -127,7 +127,32 @@ fn headless_export(args: &Args, out: &std::path::Path) -> Result<(), String> {
     export::write_html(job, out).map(|_| ())
 }
 
+/// Skráir villur sem fella forritið í `crash.log` við hlið stillinganna
+/// (Windows: %APPDATA%\Rynir\crash.log), svo hægt sé að sjá hvað gerðist.
+fn install_crash_log() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let path = settings::settings_path().with_file_name("crash.log");
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let bt = std::backtrace::Backtrace::force_capture();
+        let line = format!(
+            "---- {} · ReelNotes {} ({})\n{info}\n{bt}\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS
+        );
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+        default(info);
+    }));
+}
+
 fn main() -> eframe::Result<()> {
+    install_crash_log();
     let args = parse_args();
     if let Some(preset) = args.compress.clone() {
         let Some(video) = args.open.clone() else {

@@ -1361,15 +1361,98 @@ impl RynirApp {
             }
         };
         let done = self.drag_done.clone();
-        let res = drag::start_drag(
-            frame,
-            drag::DragItem::Files(vec![path]),
-            drag::Image::Raw(drag_icon_png()),
-            move |_result, _pos| done.store(true, std::sync::atomic::Ordering::SeqCst),
-            drag::Options::default(),
-        );
-        if res.is_err() {
+        // Á Windows keyrir drátturinn eigin skilaboðalykkju. Ef glugginn fær WM_PAINT á meðan
+        // kallar winit aftur í forritið inni í sama kalli og hættir („re-entrant“). Því er
+        // WM_PAINT gleypt á meðan dregið er og glugginn teiknaður aftur þegar því lýkur.
+        #[cfg(windows)]
+        let test = std::env::var("RYNIR_TEST_REPAINT").ok();
+        #[cfg(windows)]
+        let _guard = if test.as_deref() == Some("noguard") { None } else { win_drag::PaintGuard::new(frame) };
+        // Prófun: þvinga WM_PAINT eins og gerist á meðan dregið er (hrundi áður).
+        #[cfg(windows)]
+        if test.is_some() {
+            win_drag::force_paint(frame);
+            win_drag::release_soon(frame);
+        }
+        // Ef eitthvað bregst inni í dráttarkóðanum má forritið ekki hrynja.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drag::start_drag(
+                frame,
+                drag::DragItem::Files(vec![path]),
+                drag::Image::Raw(drag_icon_png()),
+                move |_result, _pos| done.store(true, std::sync::atomic::Ordering::SeqCst),
+                drag::Options::default(),
+            )
+        }));
+        if !matches!(res, Ok(Ok(()))) {
             self.drag_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win_drag {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+
+    const WM_PAINT: u32 = 0x000F;
+    const SUBCLASS_ID: usize = 0x524E_4452;
+
+    unsafe extern "system" fn swallow_paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        if msg == WM_PAINT {
+            ValidateRect(hwnd, std::ptr::null());
+            return 0;
+        }
+        DefSubclassProc(hwnd, msg, w, l)
+    }
+
+    /// Til prófunar: sendir glugganum WM_PAINT strax.
+    pub fn force_paint(frame: &eframe::Frame) {
+        let Some(Ok(RawWindowHandle::Win32(h))) = frame.window_handle().ok().map(|w| Ok::<_, ()>(w.as_raw())) else { return };
+        let hwnd = h.hwnd.get() as HWND;
+        unsafe {
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            windows_sys::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+        }
+    }
+
+    /// Til prófunar: sendir „músarhnappi sleppt“ eftir hálfa sekúndu svo drátturinn klárist án músar.
+    pub fn release_soon(frame: &eframe::Frame) {
+        let Ok(w) = frame.window_handle() else { return };
+        let RawWindowHandle::Win32(h) = w.as_raw() else { return };
+        let hwnd = h.hwnd.get();
+        std::thread::spawn(move || {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONUP, WM_MOUSEMOVE};
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                unsafe {
+                    PostMessageW(hwnd as HWND, WM_MOUSEMOVE, 0, 0);
+                    PostMessageW(hwnd as HWND, WM_LBUTTONUP, 0, 0);
+                }
+            }
+        });
+    }
+
+    /// Gleypir WM_PAINT á meðan hann lifir.
+    pub struct PaintGuard(HWND);
+
+    impl PaintGuard {
+        pub fn new(frame: &eframe::Frame) -> Option<PaintGuard> {
+            let RawWindowHandle::Win32(h) = frame.window_handle().ok()?.as_raw() else { return None };
+            let hwnd = h.hwnd.get() as HWND;
+            let ok = unsafe { SetWindowSubclass(hwnd, Some(swallow_paint), SUBCLASS_ID, 0) };
+            (ok != 0).then_some(PaintGuard(hwnd))
+        }
+    }
+
+    impl Drop for PaintGuard {
+        fn drop(&mut self) {
+            unsafe {
+                RemoveWindowSubclass(self.0, Some(swallow_paint), SUBCLASS_ID);
+                InvalidateRect(self.0, std::ptr::null(), 0);
+            }
         }
     }
 }
