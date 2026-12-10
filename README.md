@@ -34,11 +34,16 @@ Interface in **English** and **Icelandic**.
   Explorer/Finder).
 - Reorder clips, trim their ends, split at the playhead (`S`), duplicate (`Ctrl+D`), remove
   (`Delete`), undo/redo.
-- Per clip: speed 0.25×–4×, volume, mute, fade in/out.
+- Per clip: speed 0.25×–4×, volume, mute, fade in/out, colour (brightness, contrast,
+  saturation, warmth), filters (Vivid, Warm, Cool, B&W, Faded, Noir) with strength, mirror and
+  rotate 90°.
+- Transitions between clips (dissolve, through black, wipe, slide) — click the join between two
+  clips.
+- Photos on the timeline (3 s by default) and freeze frame at the playhead (`F`).
 - Text track: titles on the picture (`T`) with position, size, colour and a dark background.
 - Music track: add a sound file under the video, with volume and fade in/out.
 - Format: original, 16:9, 9:16 (Reels/TikTok), 1:1 or 4:5 — fit (black bars) or fill (crop);
-  quality and frame rate.
+  resolution (480p–4K), quality and frame rate. Text can have an outline.
 - Timeline zoom (`Ctrl`+wheel), scrolling, and snapping to clip edges and the playhead
   (hold `Shift` to switch it off).
 - Preview with sound, text and fades.

@@ -387,6 +387,16 @@ impl RynirApp {
         if let Some(s) = args.at {
             app.edit.playhead = s.max(0.0);
         }
+        // Prófun: RYNIR_TEST_SELECT=<n> velur klippu númer n (0 = fyrsta), `t<n>` millifærsluna inn í hana.
+        if let Ok(v) = std::env::var("RYNIR_TEST_SELECT") {
+            let (trans, n) = match v.strip_prefix('t') {
+                Some(r) => (true, r.parse::<usize>().ok()),
+                None => (false, v.parse::<usize>().ok()),
+            };
+            if let Some(c) = n.and_then(|n| app.edit.p.clips.get(n)) {
+                app.edit.sel = Some(if trans { crate::edit::Sel::Trans(c.id) } else { crate::edit::Sel::Clip(c.id) });
+            }
+        }
         if let Some(p) = args.open {
             app.open_media(&p);
             if let (Some(f), Some(pl)) = (args.frame, app.player.as_mut()) {

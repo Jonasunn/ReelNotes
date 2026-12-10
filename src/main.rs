@@ -6,6 +6,7 @@ mod browser;
 mod compress;
 mod compress_ui;
 mod edit;
+mod edit_fx;
 mod i18n;
 mod export;
 mod library;

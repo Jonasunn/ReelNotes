@@ -12,6 +12,7 @@
 
 use crate::app::*;
 use crate::audio::AudioOut;
+use crate::edit_fx::{Adjust, Look, LookSel, Trans, TransKind, TRANS_DEFAULT};
 use crate::egui;
 use crate::i18n::t;
 use crate::media::{command, probe, Decoder, MediaInfo, Tools};
@@ -78,11 +79,40 @@ pub struct Clip {
     pub muted: bool,
     pub fade_in: f64,
     pub fade_out: f64,
+    /// Litastilling (birta, birtuskil, mettun, hlýja).
+    pub adjust: Adjust,
+    /// Litasía með styrk.
+    pub look: Option<LookSel>,
+    /// Spegla lárétt.
+    pub mirror: bool,
+    /// Snúningur í fjórðungum (0–3, réttsælis).
+    pub rotate: u8,
+    /// Millifærsla inn í þessa klippu frá þeirri á undan.
+    pub trans: Option<Trans>,
+    /// Kyrrmynd (ljósmynd eða frystur rammi): ramminn við `src_in` sýndur í þetta margar sekúndur.
+    pub hold: Option<f64>,
 }
 
 impl Default for Clip {
     fn default() -> Self {
-        Clip { id: 0, path: PathBuf::new(), info: None, src_in: 0.0, src_out: 0.0, speed: 1.0, volume: 1.0, muted: false, fade_in: 0.0, fade_out: 0.0 }
+        Clip {
+            id: 0,
+            path: PathBuf::new(),
+            info: None,
+            src_in: 0.0,
+            src_out: 0.0,
+            speed: 1.0,
+            volume: 1.0,
+            muted: false,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            adjust: Adjust::default(),
+            look: None,
+            mirror: false,
+            rotate: 0,
+            trans: None,
+            hold: None,
+        }
     }
 }
 
@@ -90,9 +120,16 @@ impl Clip {
     pub fn src_dur(&self) -> f64 {
         (self.src_out - self.src_in).max(0.0)
     }
-    /// Lengd á tímalínunni (eftir hraðabreytingu).
+    /// Lengd á tímalínunni (eftir hraðabreytingu; kyrrmyndir eru `hold` langar).
     pub fn dur(&self) -> f64 {
-        self.src_dur() / self.speed.max(0.01)
+        match self.hold {
+            Some(h) => h.max(0.0),
+            None => self.src_dur() / self.speed.max(0.01),
+        }
+    }
+    /// Litastillingin sem er notuð (eigin sleðar + sía).
+    pub fn look_adjust(&self) -> Adjust {
+        crate::edit_fx::effective(self.adjust, self.look)
     }
     fn name(&self) -> String {
         file_name(&self.path)
@@ -126,11 +163,13 @@ pub struct TextItem {
     pub size: f32,
     pub colour: [u8; 3],
     pub background: bool,
+    /// Svört útlína um stafina.
+    pub outline: bool,
 }
 
 impl Default for TextItem {
     fn default() -> Self {
-        TextItem { id: 0, text: String::new(), start: 0.0, dur: 3.0, pos: TextPos::Bottom, size: 0.07, colour: [255, 255, 255], background: true }
+        TextItem { id: 0, text: String::new(), start: 0.0, dur: 3.0, pos: TextPos::Bottom, size: 0.07, colour: [255, 255, 255], background: true, outline: false }
     }
 }
 
@@ -250,6 +289,8 @@ pub struct ExportSettings {
     pub quality: Quality,
     /// Rammar á sekúndu; 0 = eins og fyrsta klippan.
     pub fps: u32,
+    /// Upplausn sem styttri hliðin (720, 1080, 1440, 2160); 0 = sjálfgefið fyrir sniðið.
+    pub res: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -266,16 +307,27 @@ impl Project {
         self.clips.iter().map(|c| c.dur()).sum()
     }
     fn first_dims(&self) -> Option<(u32, u32)> {
-        self.clips.iter().find_map(|c| c.info.as_ref().map(|i| (i.width, i.height)))
+        self.clips.iter().find_map(|c| c.info.as_ref().map(|i| if c.rotate % 2 == 1 { (i.height, i.width) } else { (i.width, i.height) }))
     }
     pub fn out_dims(&self) -> (u32, u32) {
-        self.export.canvas.dims(self.first_dims())
+        let (w, h) = self.export.canvas.dims(self.first_dims());
+        if self.export.res == 0 {
+            return (w, h);
+        }
+        // Styttri hliðin fær valda upplausn; hin í sömu hlutföllum (slétt tala).
+        let k = self.export.res as f64 / w.min(h).max(1) as f64;
+        let even = |v: f64| (((v.round() as u32).max(2)) / 2) * 2;
+        (even(w as f64 * k), even(h as f64 * k))
     }
     pub fn fps(&self) -> f64 {
         if self.export.fps > 0 {
             self.export.fps as f64
         } else {
-            self.clips.iter().find_map(|c| c.info.as_ref().map(|i| i.fps)).unwrap_or(25.0)
+            self.clips
+                .iter()
+                .filter(|c| c.hold.is_none())
+                .find_map(|c| c.info.as_ref().map(|i| i.fps))
+                .unwrap_or(30.0)
         }
     }
 }
@@ -285,6 +337,16 @@ pub enum Sel {
     Clip(u64),
     Text(u64),
     Music(u64),
+    /// Millifærslan inn í klippuna með þessu auðkenni.
+    Trans(u64),
+}
+
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff"];
+/// Sjálfgefin lengd ljósmyndar og frysts ramma.
+const HOLD_DEFAULT: f64 = 3.0;
+
+fn is_image(p: &Path) -> bool {
+    p.extension().map(|e| IMAGE_EXTENSIONS.contains(&e.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
 }
 
 enum Drag {
@@ -323,6 +385,9 @@ pub struct EditState {
     decoders: HashMap<u64, Decoder>,
     tex: Option<egui::TextureHandle>,
     shown: Option<(u64, i64)>,
+    /// Síðasti rammi klippunnar á undan, á meðan millifærsla stendur yfir.
+    tex_prev: Option<egui::TextureHandle>,
+    shown_prev: Option<(u64, i64)>,
     audio: Option<AudioOut>,
     audio_key: Option<u64>,
     music_audio: Option<AudioOut>,
@@ -366,6 +431,8 @@ impl Default for EditState {
             decoders: HashMap::new(),
             tex: None,
             shown: None,
+            tex_prev: None,
+            shown_prev: None,
             audio: None,
             audio_key: None,
             music_audio: None,
@@ -410,6 +477,15 @@ pub fn parse_project(s: &str) -> Option<Project> {
     serde_json::from_str::<Project>(s)
         .ok()
         .or_else(|| serde_json::from_str::<Vec<Clip>>(s).ok().map(|clips| Project { clips, ..Default::default() }))
+}
+
+/// Tími í upprunaskránni á tíma `local` innan klippunnar.
+fn src_time(c: &Clip, local: f64) -> f64 {
+    if c.hold.is_some() {
+        return c.src_in;
+    }
+    let fr = 1.0 / c.fps().max(1.0);
+    (c.src_in + local * c.speed).min((c.src_out - fr).max(c.src_in))
 }
 
 /// Styrkur (0..1) vegna dofnunar inn og út, á tíma `local` í hlut sem er `dur` langur.
@@ -503,13 +579,76 @@ impl EditState {
             let d = c.dur();
             if t < acc + d {
                 let local = (t - acc).max(0.0);
-                return Some((i, local, c.src_in + local * c.speed));
+                return Some((i, local, src_time(c, local)));
             }
             acc += d;
         }
         let i = self.p.clips.iter().rposition(|c| c.dur() > 0.0)?;
         let c = &self.p.clips[i];
-        Some((i, c.dur(), (c.src_out - 1.0 / c.fps()).max(c.src_in)))
+        Some((i, c.dur(), src_time(c, c.dur())))
+    }
+
+    /// Klippan á undan þessari (fyrir millifærslu), ef hún er til.
+    fn prev_of(&self, idx: usize) -> Option<&Clip> {
+        idx.checked_sub(1).and_then(|i| self.p.clips.get(i))
+    }
+
+    /// Leyfileg lengd millifærslu inn í klippu `idx` (helmingur styttri klippunnar).
+    fn trans_max(&self, idx: usize) -> f64 {
+        let Some(prev) = self.prev_of(idx) else { return 0.0 };
+        (prev.dur().min(self.p.clips[idx].dur()) / 2.0).max(0.0)
+    }
+
+    /// Bætir við millifærslu inn í klippuna (eða velur þá sem er fyrir).
+    pub fn add_transition(&mut self, id: u64) {
+        let Some(i) = self.p.clips.iter().position(|c| c.id == id) else { return };
+        if i == 0 {
+            return;
+        }
+        if self.p.clips[i].trans.is_none() {
+            self.push_undo();
+            let dur = TRANS_DEFAULT.min(self.trans_max(i));
+            self.p.clips[i].trans = Some(Trans { kind: TransKind::Dissolve, dur });
+            self.after_change();
+        }
+        self.sel = Some(Sel::Trans(id));
+    }
+
+    /// Frystir rammann við spilunarlínuna: klippan sker og 3 s kyrrmynd sett inn á milli.
+    pub fn freeze_frame(&mut self) -> bool {
+        let Some((i, local, src_t)) = self.locate(self.playhead) else { return false };
+        let c = self.p.clips[i].clone();
+        self.push_undo();
+        let still = Clip {
+            id: self.new_id(),
+            hold: Some(HOLD_DEFAULT),
+            src_in: src_t,
+            src_out: src_t,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            trans: None,
+            muted: true,
+            ..c.clone()
+        };
+        let sid = still.id;
+        if c.hold.is_some() || local < MIN_CLIP || c.dur() - local < MIN_CLIP {
+            // Við enda eða byrjun klippu: kyrrmyndin fer á eftir (eða á undan) henni.
+            let at = if local < MIN_CLIP { i } else { i + 1 };
+            self.p.clips.insert(at, still);
+        } else {
+            let mut right = c.clone();
+            right.id = self.new_id();
+            right.src_in = src_t;
+            right.fade_in = 0.0;
+            right.trans = None;
+            self.p.clips[i].src_out = src_t;
+            self.p.clips[i].fade_out = 0.0;
+            self.p.clips.insert(i + 1, still);
+            self.p.clips.insert(i + 2, right);
+        }
+        self.sel = Some(Sel::Clip(sid));
+        self.after_change();
+        true
     }
 
     fn music_at(&self, t: f64) -> Option<usize> {
@@ -539,12 +678,24 @@ impl EditState {
             Some(Sel::Clip(id)) => self.p.clips.iter().any(|c| c.id == id),
             Some(Sel::Text(id)) => self.p.texts.iter().any(|c| c.id == id),
             Some(Sel::Music(id)) => self.p.music.iter().any(|c| c.id == id),
+            Some(Sel::Trans(id)) => self.p.clips.iter().any(|c| c.id == id && c.trans.is_some()),
             None => true,
         };
+        // Millifærslur: engin inn í fyrstu klippuna og hver passar í klippurnar beggja vegna.
+        for i in 0..self.p.clips.len() {
+            let max = self.trans_max(i);
+            let c = &mut self.p.clips[i];
+            c.trans = match c.trans {
+                Some(_) if i == 0 || max < MIN_CLIP => None,
+                Some(tr) => Some(Trans { dur: tr.dur.clamp(MIN_CLIP, max), ..tr }),
+                None => None,
+            };
+        }
         if !exists {
             self.sel = None;
         }
         self.shown = None;
+        self.shown_prev = None;
         self.audio_key = None;
         self.music_key = None;
         self.dirty = true;
@@ -636,7 +787,8 @@ impl EditState {
 
     /// Bætir myndbandi við tímalínuna (`at` = sæti, annars aftast).
     pub fn add(&mut self, tools: Option<&Tools>, path: &Path, at: Option<usize>) {
-        if !crate::media::is_video(path) {
+        let image = is_image(path);
+        if !crate::media::is_video(path) && !image {
             return;
         }
         self.push_undo();
@@ -646,7 +798,11 @@ impl EditState {
         if info.is_none() {
             self.request_probe(tools, path, false);
         }
-        let clip = Clip { id, path: path.to_path_buf(), info, src_out: dur, ..Default::default() };
+        let clip = if image {
+            Clip { id, path: path.to_path_buf(), info, hold: Some(HOLD_DEFAULT), muted: true, ..Default::default() }
+        } else {
+            Clip { id, path: path.to_path_buf(), info, src_out: dur, ..Default::default() }
+        };
         let at = at.unwrap_or(self.p.clips.len()).min(self.p.clips.len());
         self.p.clips.insert(at, clip);
         self.sel = Some(Sel::Clip(id));
@@ -698,18 +854,29 @@ impl EditState {
                 return true;
             }
         }
-        let Some((i, _, src_t)) = self.locate(t) else { return false };
+        let Some((i, local, src_t)) = self.locate(t) else { return false };
         let c = &self.p.clips[i];
-        if src_t - c.src_in < MIN_CLIP || c.src_out - src_t < MIN_CLIP {
+        if let Some(h) = c.hold {
+            // Kyrrmynd: skipt eftir lengd.
+            if local < MIN_CLIP || h - local < MIN_CLIP {
+                return false;
+            }
+        } else if src_t - c.src_in < MIN_CLIP || c.src_out - src_t < MIN_CLIP {
             return false;
         }
         self.push_undo();
         let nid = self.new_id();
         let mut right = self.p.clips[i].clone();
         right.id = nid;
-        right.src_in = src_t;
         right.fade_in = 0.0;
-        self.p.clips[i].src_out = src_t;
+        right.trans = None;
+        if let Some(h) = right.hold {
+            right.hold = Some(h - local);
+            self.p.clips[i].hold = Some(local);
+        } else {
+            right.src_in = src_t;
+            self.p.clips[i].src_out = src_t;
+        }
         self.p.clips[i].fade_out = 0.0;
         self.p.clips.insert(i + 1, right);
         self.sel = Some(Sel::Clip(nid));
@@ -736,6 +903,12 @@ impl EditState {
                 self.p.music.retain(|x| x.id != id);
                 self.sel = None;
             }
+            Sel::Trans(id) => {
+                if let Some(c) = self.p.clips.iter_mut().find(|c| c.id == id) {
+                    c.trans = None;
+                }
+                self.sel = Some(Sel::Clip(id));
+            }
         }
         self.after_change();
     }
@@ -749,9 +922,11 @@ impl EditState {
                 self.push_undo();
                 let mut c = self.p.clips[i].clone();
                 c.id = nid;
+                c.trans = None;
                 self.p.clips.insert(i + 1, c);
                 self.sel = Some(Sel::Clip(nid));
             }
+            Sel::Trans(_) => return,
             Sel::Text(id) => {
                 let Some(x) = self.p.texts.iter().find(|x| x.id == id).cloned() else { return };
                 self.push_undo();
@@ -855,10 +1030,12 @@ impl EditState {
                 if c.info.is_none() {
                     if let Some(i) = infos.get(&c.path) {
                         c.info = Some(i.clone());
-                        if c.src_out <= c.src_in {
-                            c.src_out = i.duration;
+                        if c.hold.is_none() {
+                            if c.src_out <= c.src_in {
+                                c.src_out = i.duration;
+                            }
+                            c.src_out = c.src_out.min(i.duration.max(MIN_CLIP));
                         }
-                        c.src_out = c.src_out.min(i.duration.max(MIN_CLIP));
                         changed = true;
                     }
                 }
@@ -976,8 +1153,14 @@ pub fn tick(app: &mut RynirApp, ctx: &egui::Context) {
     };
     let cur = e.p.clips[idx].clone();
     let next_id = e.p.clips.get(idx + 1).map(|c| c.id);
-    // Aðeins afkóðarar fyrir núverandi og næstu klippu eru opnir.
-    e.decoders.retain(|id, _| *id == cur.id || Some(*id) == next_id);
+    // Í millifærslu þarf síðasta ramma klippunnar á undan líka.
+    let prev = match cur.trans {
+        Some(tr) if local < tr.dur => e.prev_of(idx).cloned(),
+        _ => None,
+    };
+    let prev_id = prev.as_ref().map(|c| c.id);
+    // Aðeins afkóðarar fyrir núverandi, næstu og (í millifærslu) fyrri klippu eru opnir.
+    e.decoders.retain(|id, _| *id == cur.id || Some(*id) == next_id || Some(*id) == prev_id);
 
     // Hljóð klippunnar: ræst upp á nýtt við hver klippuskipti.
     if e.playing && !quiet {
@@ -1001,20 +1184,19 @@ pub fn tick(app: &mut RynirApp, ctx: &egui::Context) {
         }
     }
 
-    let (Some(info), Some(tl)) = (cur.info.clone(), tools.clone()) else { return };
-    let dec = e.decoders.entry(cur.id).or_insert_with(|| Decoder::new(tl.clone(), info.clone()));
-    let frame = ((src_t * info.fps).floor() as i64).clamp(0, (info.frames - 1).max(0).min(dec.limit().max(0)));
-    dec.request(frame, e.playing, true);
-    if e.shown != Some((cur.id, frame)) {
-        if let Some(img) = dec.get(frame) {
-            let ci = egui::ColorImage::from_rgba_unmultiplied([img.w as usize, img.h as usize], &img.rgba);
-            match &mut e.tex {
-                Some(t) => t.set(ci, egui::TextureOptions::LINEAR),
-                None => e.tex = Some(ctx.load_texture("edit-preview", ci, egui::TextureOptions::LINEAR)),
+    let Some(tl) = tools.clone() else { return };
+    let streaming = e.playing && cur.hold.is_none();
+    if let Some(key) = show_frame(e, ctx, &tl, &cur, src_t, streaming, false) {
+        e.shown = Some(key);
+    }
+    match &prev {
+        Some(p) => {
+            if let Some(key) = show_frame(e, ctx, &tl, p, src_time(p, p.dur()), false, true) {
+                e.shown_prev = Some(key);
             }
-            e.shown = Some((cur.id, frame));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(10));
+        }
+        None => {
+            e.shown_prev = None;
         }
     }
     // Næsta klippa undirbúin síðustu sekúnduna.
@@ -1026,6 +1208,34 @@ pub fn tick(app: &mut RynirApp, ctx: &egui::Context) {
             }
         }
     }
+}
+
+/// Sækir rammann á tíma `src_t` í klippunni `c` og setur hann í myndflötinn (`prev` = rammi
+/// klippunnar á undan, í millifærslu). Litastilling klippunnar er sett á pixlana. Skilar lykli
+/// rammans þegar ný mynd var sett inn.
+fn show_frame(e: &mut EditState, ctx: &egui::Context, tl: &Tools, c: &Clip, src_t: f64, streaming: bool, prev: bool) -> Option<(u64, i64)> {
+    let info = c.info.clone()?;
+    let dec = e.decoders.entry(c.id).or_insert_with(|| Decoder::new(tl.clone(), info.clone()));
+    let frame = ((src_t * info.fps).floor() as i64).clamp(0, (info.frames - 1).max(0).min(dec.limit().max(0)));
+    dec.request(frame, streaming, true);
+    let key = (c.id, frame);
+    let shown = if prev { e.shown_prev } else { e.shown };
+    if shown == Some(key) {
+        return None;
+    }
+    let Some(img) = dec.get(frame) else {
+        ctx.request_repaint_after(Duration::from_millis(10));
+        return None;
+    };
+    let mut rgba = img.rgba.clone();
+    crate::edit_fx::apply_rgba(&mut rgba, c.look_adjust());
+    let ci = egui::ColorImage::from_rgba_unmultiplied([img.w as usize, img.h as usize], &rgba);
+    let slot = if prev { &mut e.tex_prev } else { &mut e.tex };
+    match slot {
+        Some(t) => t.set(ci, egui::TextureOptions::LINEAR),
+        None => *slot = Some(ctx.load_texture(if prev { "edit-prev" } else { "edit-preview" }, ci, egui::TextureOptions::LINEAR)),
+    }
+    Some(key)
 }
 
 fn poll_render(app: &mut RynirApp, ctx: &egui::Context, quiet: bool) {
@@ -1058,7 +1268,7 @@ pub fn take_dropped(app: &mut RynirApp, files: &[PathBuf]) -> bool {
             let at = app.edit.playhead;
             app.edit.add_music(tools.as_ref(), f, at);
             used = true;
-        } else if crate::media::is_video(f) {
+        } else if crate::media::is_video(f) || is_image(f) {
             app.edit.add(tools.as_ref(), f, None);
             used = true;
         }
@@ -1088,6 +1298,9 @@ pub fn keys(app: &mut RynirApp, ctx: &egui::Context) {
     }
     if pressed(Modifiers::NONE, Key::T) {
         e.add_text();
+    }
+    if pressed(Modifiers::NONE, Key::F) {
+        e.freeze_frame();
     }
     if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
         e.remove_selected();
@@ -1218,15 +1431,41 @@ fn ui_preview(app: &mut RynirApp, ui: &mut egui::Ui, area: Rect) {
             fade(local, c.dur(), c.fade_in, c.fade_out)
         })
         .unwrap_or(1.0);
-    if let Some(tex) = &e.tex {
-        let sz = tex.size_vec2();
-        let s = match e.p.export.fit {
-            Fit::Fit => (canvas.width() / sz.x).min(canvas.height() / sz.y),
-            Fit::Fill => (canvas.width() / sz.x).max(canvas.height() / sz.y),
-        };
-        let r = Rect::from_center_size(canvas.center(), sz * s);
-        let g = (255.0 * level).round() as u8;
-        painter.with_clip_rect(canvas.intersect(area)).image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::from_gray(g));
+    if let (Some(tex), Some((i, local, _))) = (&e.tex, at) {
+        let cp = painter.with_clip_rect(canvas.intersect(area));
+        let cur = &e.p.clips[i];
+        let fit = e.p.export.fit;
+        let gray = |k: f32| Color32::from_gray((255.0 * k.clamp(0.0, 1.0)).round() as u8);
+        let trans = cur.trans.filter(|tr| local < tr.dur).zip(e.tex_prev.as_ref()).zip(e.prev_of(i));
+        match trans {
+            Some(((tr, ptex), prev)) => {
+                let k = (local / tr.dur.max(1e-6)) as f32;
+                let w = canvas.width();
+                match tr.kind {
+                    TransKind::Dissolve => {
+                        draw_frame(&cp, canvas, ptex, prev, fit, Color32::WHITE, 0.0);
+                        draw_frame(&cp, canvas, tex, cur, fit, gray(level).gamma_multiply(k), 0.0);
+                    }
+                    TransKind::Black => {
+                        if k < 0.5 {
+                            draw_frame(&cp, canvas, ptex, prev, fit, gray(1.0 - 2.0 * k), 0.0);
+                        } else {
+                            draw_frame(&cp, canvas, tex, cur, fit, gray((2.0 * k - 1.0) * level), 0.0);
+                        }
+                    }
+                    TransKind::Wipe => {
+                        draw_frame(&cp, canvas, ptex, prev, fit, Color32::WHITE, 0.0);
+                        let reveal = Rect::from_min_max(Pos2::new(canvas.right() - w * k, canvas.top()), canvas.max);
+                        draw_frame(&cp.with_clip_rect(reveal.intersect(cp.clip_rect())), canvas, tex, cur, fit, gray(level), 0.0);
+                    }
+                    TransKind::Slide => {
+                        draw_frame(&cp, canvas, ptex, prev, fit, Color32::WHITE, -w * k);
+                        draw_frame(&cp, canvas, tex, cur, fit, gray(level), w * (1.0 - k));
+                    }
+                }
+            }
+            None => draw_frame(&cp, canvas, tex, cur, fit, gray(level), 0.0),
+        }
     } else {
         painter.text(canvas.center(), Align2::CENTER_CENTER, t("Hleð…", "Loading…"), FontId::proportional(18.0), TEXT_DIM);
     }
@@ -1249,6 +1488,34 @@ fn ui_preview(app: &mut RynirApp, ui: &mut egui::Ui, area: Rect) {
     }
 }
 
+/// Teiknar ramma klippu í myndflötinn: passa/fylla, snúningur og speglun (`dx` = hliðrun).
+fn draw_frame(painter: &egui::Painter, canvas: Rect, tex: &egui::TextureHandle, c: &Clip, fit: Fit, tint: Color32, dx: f32) {
+    let mut sz = tex.size_vec2();
+    let quarter = c.rotate % 4;
+    if quarter % 2 == 1 {
+        sz = Vec2::new(sz.y, sz.x);
+    }
+    let s = match fit {
+        Fit::Fit => (canvas.width() / sz.x).min(canvas.height() / sz.y),
+        Fit::Fill => (canvas.width() / sz.x).max(canvas.height() / sz.y),
+    };
+    let r = Rect::from_center_size(canvas.center() + Vec2::new(dx, 0.0), sz * s);
+    // Horn myndarinnar (uv) sett á horn reitsins: efst-vinstri, efst-hægri, neðst-hægri, neðst-vinstri.
+    let mut uv = [Pos2::new(0.0, 0.0), Pos2::new(1.0, 0.0), Pos2::new(1.0, 1.0), Pos2::new(0.0, 1.0)];
+    if c.mirror {
+        uv = [uv[1], uv[0], uv[3], uv[2]];
+    }
+    // Snúningur réttsælis: horn reitsins fá uv frá horninu „á undan“.
+    uv.rotate_right(quarter as usize);
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    for (p, t) in corners.iter().zip(uv.iter()) {
+        mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: *t, color: tint });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
 fn draw_text_preview(painter: &egui::Painter, canvas: Rect, x: &TextItem, selected: bool) {
     let size = (canvas.height() * x.size).max(4.0);
     let colour = Color32::from_rgb(x.colour[0], x.colour[1], x.colour[2]);
@@ -1266,6 +1533,12 @@ fn draw_text_preview(painter: &egui::Painter, canvas: Rect, x: &TextItem, select
     if x.background {
         painter.rect_filled(r, CornerRadius::same(2), Color32::from_black_alpha(140));
     }
+    if x.outline {
+        let o = (size * 0.06).max(1.0);
+        for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)] {
+            painter.galley_with_override_text_color(pos + Vec2::new(dx * o, dy * o), galley.clone(), Color32::BLACK);
+        }
+    }
     painter.galley(pos, galley, colour);
     if selected {
         painter.rect_stroke(r.expand(2.0), CornerRadius::same(3), Line::new(1.0_f32, SNAP_COLOUR), StrokeKind::Outside);
@@ -1282,31 +1555,117 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut changed = false;
     let mut act_dup = false;
     let mut act_del = false;
+    let mut act_freeze = false;
     let e = &mut app.edit;
     match e.sel {
-        Some(Sel::Clip(id)) => {
-            if let Some(c) = e.p.clips.iter_mut().find(|c| c.id == id) {
-                ui.heading(t("Klippa", "Clip"));
-                ui.label(egui::RichText::new(c.name()).small().color(TEXT_DIM));
-                section(ui, t("Hraði", "Speed"));
-                changed |= ui.add(egui::Slider::new(&mut c.speed, 0.25..=4.0).logarithmic(true).suffix("×").fixed_decimals(2)).changed();
+        Some(Sel::Trans(id)) => {
+            let idx = e.p.clips.iter().position(|c| c.id == id);
+            let max = idx.map(|i| e.trans_max(i)).unwrap_or(0.0);
+            if let Some(tr) = idx.and_then(|i| e.p.clips[i].trans.as_mut()) {
+                ui.heading(t("Millifærsla", "Transition"));
+                ui.label(egui::RichText::new(t("Á milli tveggja klippa. Fyrri klippan heldur síðasta rammanum á meðan.", "Between two clips. The first clip holds its last frame meanwhile.")).small().color(TEXT_DIM));
+                section(ui, t("Gerð", "Type"));
                 ui.horizontal_wrapped(|ui| {
-                    for s in [0.5, 1.0, 1.5, 2.0, 3.0] {
-                        if ui.selectable_label((c.speed - s).abs() < 1e-3, format!("{s}×")).clicked() {
-                            c.speed = s;
+                    for k in TransKind::ALL {
+                        if ui.selectable_label(tr.kind == k, k.name()).clicked() {
+                            tr.kind = k;
                             changed = true;
                         }
                     }
                 });
-                section(ui, t("Hljóð", "Sound"));
-                let mut v = c.volume * 100.0;
-                if ui.add_enabled(!c.muted, egui::Slider::new(&mut v, 0.0..=200.0).suffix(" %").fixed_decimals(0)).changed() {
-                    c.volume = v / 100.0;
+                section(ui, t("Lengd", "Length"));
+                changed |= ui.add(egui::Slider::new(&mut tr.dur, MIN_CLIP..=max.max(MIN_CLIP)).suffix(" s").fixed_decimals(2)).changed();
+            }
+        }
+        Some(Sel::Clip(id)) => {
+            if let Some(c) = e.p.clips.iter_mut().find(|c| c.id == id) {
+                let still = c.hold.is_some();
+                let photo = is_image(&c.path);
+                ui.heading(if photo {
+                    t("Ljósmynd", "Photo")
+                } else if still {
+                    t("Frystur rammi", "Freeze frame")
+                } else {
+                    t("Klippa", "Clip")
+                });
+                ui.label(egui::RichText::new(c.name()).small().color(TEXT_DIM));
+                if let Some(h) = c.hold.as_mut() {
+                    section(ui, t("Lengd", "Length"));
+                    changed |= ui.add(egui::DragValue::new(h).range(MIN_CLIP..=3600.0).speed(0.05).suffix(" s").max_decimals(2)).changed();
+                } else {
+                    section(ui, t("Hraði", "Speed"));
+                    changed |= ui.add(egui::Slider::new(&mut c.speed, 0.25..=4.0).logarithmic(true).suffix("×").fixed_decimals(2)).changed();
+                    ui.horizontal_wrapped(|ui| {
+                        for s in [0.5, 1.0, 1.5, 2.0, 3.0] {
+                            if ui.selectable_label((c.speed - s).abs() < 1e-3, format!("{s}×")).clicked() {
+                                c.speed = s;
+                                changed = true;
+                            }
+                        }
+                    });
+                    section(ui, t("Hljóð", "Sound"));
+                    let mut v = c.volume * 100.0;
+                    if ui.add_enabled(!c.muted, egui::Slider::new(&mut v, 0.0..=200.0).suffix(" %").fixed_decimals(0)).changed() {
+                        c.volume = v / 100.0;
+                        changed = true;
+                    }
+                    changed |= ui.checkbox(&mut c.muted, t("Ekkert hljóð", "Mute")).changed();
+                    if !c.has_audio() && c.info.is_some() {
+                        ui.label(egui::RichText::new(t("Þessi klippa er hljóðlaus.", "This clip has no sound.")).small().color(TEXT_DIM));
+                    }
+                }
+                section(ui, t("Litir", "Colour"));
+                egui::Grid::new("clip-adjust").num_columns(2).show(ui, |ui| {
+                    for (label, v) in [
+                        (t("Birta", "Brightness"), &mut c.adjust.brightness),
+                        (t("Birtuskil", "Contrast"), &mut c.adjust.contrast),
+                        (t("Mettun", "Saturation"), &mut c.adjust.saturation),
+                        (t("Hlýja", "Warmth"), &mut c.adjust.warmth),
+                    ] {
+                        ui.label(label);
+                        changed |= ui.add(egui::Slider::new(v, -50.0..=50.0).fixed_decimals(0)).changed();
+                        ui.end_row();
+                    }
+                });
+                section(ui, t("Litasía", "Filter"));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.selectable_label(c.look.is_none(), t("Engin", "None")).clicked() {
+                        c.look = None;
+                        changed = true;
+                    }
+                    for l in Look::ALL {
+                        let on = c.look.map(|s| s.look == l).unwrap_or(false);
+                        if ui.selectable_label(on, l.name()).clicked() {
+                            let strength = c.look.map(|s| s.strength).unwrap_or(80.0);
+                            c.look = Some(LookSel { look: l, strength });
+                            changed = true;
+                        }
+                    }
+                });
+                if let Some(s) = c.look.as_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label(t("Styrkur", "Strength"));
+                        changed |= ui.add(egui::Slider::new(&mut s.strength, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed();
+                    });
+                }
+                if ui.small_button(t("Núllstilla liti", "Reset colours")).clicked() {
+                    c.adjust = Adjust::default();
+                    c.look = None;
                     changed = true;
                 }
-                changed |= ui.checkbox(&mut c.muted, t("Ekkert hljóð", "Mute")).changed();
-                if !c.has_audio() && c.info.is_some() {
-                    ui.label(egui::RichText::new(t("Þessi klippa er hljóðlaus.", "This clip has no sound.")).small().color(TEXT_DIM));
+                section(ui, t("Mynd", "Picture"));
+                ui.horizontal(|ui| {
+                    changed |= ui.checkbox(&mut c.mirror, t("Spegla", "Mirror")).changed();
+                    if ui.button(t("↻ Snúa 90°", "↻ Rotate 90°")).clicked() {
+                        c.rotate = (c.rotate + 1) % 4;
+                        changed = true;
+                    }
+                    if c.rotate > 0 {
+                        ui.label(egui::RichText::new(format!("{}°", c.rotate as u32 * 90)).color(TEXT_DIM));
+                    }
+                });
+                if !still && ui.button(t("❄ Frysta ramma við spilunarlínu", "❄ Freeze frame at playhead")).on_hover_text(t("Setur 3 s kyrrmynd af rammanum inn í klippuna", "Inserts a 3 s still of the frame into the clip")).clicked() {
+                    act_freeze = true;
                 }
                 section(ui, t("Dofna", "Fade"));
                 let maxf = (c.dur() / 2.0).clamp(0.0, 5.0);
@@ -1370,6 +1729,7 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     changed |= ui.color_edit_button_srgb(&mut x.colour).changed();
                 });
                 changed |= ui.checkbox(&mut x.background, t("Dökkur bakgrunnur", "Dark background")).changed();
+                changed |= ui.checkbox(&mut x.outline, t("Útlína", "Outline")).changed();
                 section(ui, t("Tími", "Timing"));
                 egui::Grid::new("text-time").num_columns(2).show(ui, |ui| {
                     ui.label(t("Byrjar", "Starts"));
@@ -1463,6 +1823,23 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 e.p.export.fps = fps;
                 changed = true;
             }
+            section(ui, t("Upplausn", "Resolution"));
+            let mut res = e.p.export.res;
+            let res_label = |r: u32| match r {
+                0 => t("Sjálfgefin fyrir sniðið", "Default for the format").to_string(),
+                1440 => "1440p (2K)".to_string(),
+                2160 => "2160p (4K)".to_string(),
+                r => format!("{r}p"),
+            };
+            egui::ComboBox::from_id_salt("edit-res").width(ui.available_width()).selected_text(res_label(res)).show_ui(ui, |ui| {
+                for v in [0, 480, 720, 1080, 1440, 2160] {
+                    ui.selectable_value(&mut res, v, res_label(v));
+                }
+            });
+            if res != e.p.export.res {
+                e.p.export.res = res;
+                changed = true;
+            }
             let (w, h) = e.p.out_dims();
             ui.add_space(6.0);
             ui.label(
@@ -1476,7 +1853,9 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 ("S", t("Skera við spilunarlínu", "Cut at the playhead")),
                 ("T", t("Nýr texti", "New text")),
                 ("Ctrl+D", t("Afrita valið", "Duplicate selection")),
+                ("F", t("Frysta ramma", "Freeze frame")),
                 ("Delete", t("Eyða völdu", "Delete selection")),
+                ("◆", t("Smelltu á skil klippa: millifærsla", "Click a join between clips: transition")),
                 (t("Ctrl+hjól", "Ctrl+wheel"), t("Aðdráttur á tímalínu", "Zoom the timeline")),
                 ("Shift", t("Án seguls á meðan dregið er", "No snapping while dragging")),
             ] {
@@ -1487,10 +1866,12 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
         }
     }
-    if e.sel.is_some() {
+    if let Some(sel) = e.sel {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            act_dup = ui.button(t("Afrita", "Duplicate")).on_hover_text("Ctrl+D").clicked();
+            if !matches!(sel, Sel::Trans(_)) {
+                act_dup = ui.button(t("Afrita", "Duplicate")).on_hover_text("Ctrl+D").clicked();
+            }
             act_del = ui.button(t("🗑 Eyða", "🗑 Delete")).on_hover_text("Delete").clicked();
         });
     }
@@ -1513,6 +1894,9 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     if act_del {
         e.remove_selected();
+    }
+    if act_freeze {
+        e.freeze_frame();
     }
 }
 
@@ -1539,8 +1923,14 @@ fn ui_controls(app: &mut RynirApp, ui: &mut egui::Ui) {
     {
         app.say(t("Færðu spilunarlínuna inn í klippu til að skera hana.", "Move the playhead inside a clip to cut it."));
     }
-    if ui.button(t("+ Myndbönd…", "+ Videos…")).on_hover_text(t("Velja myndbönd til að bæta aftast", "Pick videos to add at the end")).clicked() {
-        let mut d = rfd::FileDialog::new().add_filter(t("Myndbönd", "Videos"), crate::media::VIDEO_EXTENSIONS);
+    if ui
+        .button(t("+ Myndbönd/myndir…", "+ Videos/photos…"))
+        .on_hover_text(t("Velja myndbönd eða ljósmyndir til að bæta aftast", "Pick videos or photos to add at the end"))
+        .clicked()
+    {
+        let mut exts: Vec<&str> = crate::media::VIDEO_EXTENSIONS.to_vec();
+        exts.extend_from_slice(IMAGE_EXTENSIONS);
+        let mut d = rfd::FileDialog::new().add_filter(t("Myndbönd og myndir", "Videos and photos"), &exts);
         if let Some(dir) = app.browse_root() {
             d = d.set_directory(dir);
         }
@@ -1719,9 +2109,24 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
     for m in &e.p.music {
         hits.push((Sel::Music(m.id), Rect::from_min_max(Pos2::new(to_x(m.start), music.top()), Pos2::new(to_x(m.end()), music.bottom()))));
     }
+    // Hnappar á skilum klippa: millifærsla (síðast, svo þeir gangi fyrir).
+    let joins: Vec<(u64, Rect, bool)> = e
+        .p
+        .clips
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, c)| xs.get(i).map(|x| (c.id, Rect::from_center_size(Pos2::new(x.1, video.center().y), Vec2::splat(18.0)), c.trans.is_some())))
+        .collect();
+    for (id, r, _) in &joins {
+        hits.push((Sel::Trans(*id), *r));
+    }
     let hit = |p: Pos2| -> Option<(Sel, i8)> {
         hits.iter().rev().find_map(|(sel, r)| {
             if r.expand2(Vec2::new(1.0, 0.0)).contains(p) {
+                if matches!(sel, Sel::Trans(_)) {
+                    return Some((*sel, 0));
+                }
                 let edge = EDGE_PX.min(r.width() / 3.0);
                 Some((*sel, if p.x <= r.left() + edge { -1 } else if p.x >= r.right() - edge { 1 } else { 0 }))
             } else {
@@ -1753,9 +2158,10 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
                         Sel::Clip(id) => {
                             let i = e.p.clips.iter().position(|c| c.id == id).unwrap_or(0);
                             let c = &e.p.clips[i];
+                            // Kyrrmyndir: brúnirnar breyta lengdinni (`hold`).
                             e.drag = Some(match edge {
-                                -1 => Drag::ClipTrimIn { id, start: c.src_in, x0: p.x },
-                                1 => Drag::ClipTrimOut { id, start: c.src_out, x0: p.x },
+                                -1 => Drag::ClipTrimIn { id, start: c.hold.unwrap_or(c.src_in), x0: p.x },
+                                1 => Drag::ClipTrimOut { id, start: c.hold.unwrap_or(c.src_out), x0: p.x },
                                 _ => Drag::ClipMove { id, grab_dx: p.x - xs[i].1 },
                             });
                             if edge != 0 {
@@ -1774,6 +2180,7 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
                                 e.drag = Some(Drag::Item { sel, part: edge, start0: s0, a0, b0, x0: p.x });
                             }
                         }
+                        Sel::Trans(_) => e.drag = Some(Drag::Scrub),
                     }
                 }
             }
@@ -1796,7 +2203,11 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
                 let (id, start, px) = (*id, *start, *px);
                 if let Some(i) = e.p.clips.iter().position(|c| c.id == id) {
                     let c = &mut e.p.clips[i];
-                    c.src_in = (start + ((p.x - px) / pps) as f64 * c.speed).clamp(0.0, c.src_out - MIN_CLIP);
+                    let dt = ((p.x - px) / pps) as f64;
+                    match c.hold {
+                        Some(_) => c.hold = Some((start - dt).clamp(MIN_CLIP, 3600.0)),
+                        None => c.src_in = (start + dt * c.speed).clamp(0.0, c.src_out - MIN_CLIP),
+                    }
                     let st = e.start_of(i);
                     e.seek(st);
                 }
@@ -1805,8 +2216,14 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
                 let (id, start, px) = (*id, *start, *px);
                 if let Some(i) = e.p.clips.iter().position(|c| c.id == id) {
                     let c = &mut e.p.clips[i];
-                    let max = c.info.as_ref().map(|i| i.duration).unwrap_or(c.src_out).max(c.src_in + MIN_CLIP);
-                    c.src_out = (start + ((p.x - px) / pps) as f64 * c.speed).clamp(c.src_in + MIN_CLIP, max);
+                    let dt = ((p.x - px) / pps) as f64;
+                    match c.hold {
+                        Some(_) => c.hold = Some((start + dt).clamp(MIN_CLIP, 3600.0)),
+                        None => {
+                            let max = c.info.as_ref().map(|i| i.duration).unwrap_or(c.src_out).max(c.src_in + MIN_CLIP);
+                            c.src_out = (start + dt * c.speed).clamp(c.src_in + MIN_CLIP, max);
+                        }
+                    }
                     let fr = 1.0 / c.fps();
                     let st = e.start_of(i) + e.p.clips[i].dur() - fr;
                     e.seek(st);
@@ -1874,7 +2291,7 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
                             }
                         }
                     }
-                    Sel::Clip(_) => {}
+                    Sel::Clip(_) | Sel::Trans(_) => {}
                 }
                 e.snap_line = line;
                 e.shown = None;
@@ -1909,9 +2326,18 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
     }
     if resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {
-            e.sel = hit(p).filter(|_| !ruler.contains(p)).map(|(s, _)| s);
+            let picked = hit(p).filter(|_| !ruler.contains(p)).map(|(s, _)| s);
             let playing = e.playing;
-            e.seek(to_t(p.x));
+            if let Some(Sel::Trans(id)) = picked {
+                // Smellt á skil: millifærslu bætt við (eða hún valin); spilunarlínan rétt á undan skilunum.
+                e.add_transition(id);
+                let i = e.p.clips.iter().position(|c| c.id == id).unwrap_or(0);
+                let st = e.start_of(i) + 0.001;
+                e.seek(st);
+            } else {
+                e.sel = picked;
+                e.seek(to_t(p.x));
+            }
             e.playing = playing;
         }
     }
@@ -1958,6 +2384,31 @@ fn ui_timeline(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, area:
             r = Rect::from_min_size(Pos2::new(p.x - grab, vr.top() - 3.0), Vec2::new(w, vr.height()));
         }
         draw_clip(app, &painter, r, c, i, dragging, e.sel == Some(Sel::Clip(c.id)));
+    }
+    // Skil klippa: millifærslur (fylltur tígull) eða „+“ þegar músin er nálægt.
+    let near = ctx.pointer_hover_pos().filter(|p| video.expand(4.0).contains(*p));
+    for (id, r, has) in &joins {
+        let selected = e.sel == Some(Sel::Trans(*id));
+        let close = near.map(|p| (p.x - r.center().x).abs() < 24.0).unwrap_or(false);
+        if !*has && !close && !selected {
+            continue;
+        }
+        let c = r.center();
+        let pts = vec![Pos2::new(c.x, c.y - 8.0), Pos2::new(c.x + 8.0, c.y), Pos2::new(c.x, c.y + 8.0), Pos2::new(c.x - 8.0, c.y)];
+        let fill = if *has { ACCENT } else { Color32::from_gray(60) };
+        let stroke = if selected { Line::new(2.0_f32, Color32::WHITE) } else { Line::new(1.0_f32, Color32::from_black_alpha(160)) };
+        painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+        if !*has {
+            painter.text(c, Align2::CENTER_CENTER, "+", FontId::proportional(12.0), Color32::WHITE);
+        }
+    }
+    if let Some(p) = hover {
+        if let Some((Sel::Trans(id), _)) = hit(p) {
+            let has = joins.iter().any(|(j, _, h)| *j == id && *h);
+            egui::show_tooltip_at_pointer(ctx, ui.layer_id(), egui::Id::new("trans-tip"), |ui| {
+                ui.label(if has { t("Millifærsla – smelltu til að breyta", "Transition – click to change") } else { t("Smelltu til að bæta við millifærslu", "Click to add a transition") });
+            });
+        }
     }
     for x in &e.p.texts {
         let r = Rect::from_min_max(Pos2::new(to_x(x.start) + 1.0, text.top() + 2.0), Pos2::new(to_x(x.start + x.dur) - 1.0, text.bottom() - 2.0));
@@ -2175,7 +2626,15 @@ pub fn render_plan(p: &Project, out: &Path, font: Option<&[u8]>) -> RenderPlan {
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-nostdin".into(), "-y".into()];
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for c in &clips {
-        a.extend(["-ss".into(), format!("{:.4}", c.src_in), "-t".into(), format!("{:.4}", c.src_dur()), "-i".into(), c.path.to_string_lossy().to_string()]);
+        let path = c.path.to_string_lossy().to_string();
+        if is_image(&c.path) {
+            a.extend(["-i".into(), path]);
+        } else if c.hold.is_some() {
+            // Frystur rammi: aðeins fyrsti ramminn frá `src_in` er notaður.
+            a.extend(["-ss".into(), format!("{:.4}", c.src_in), "-i".into(), path]);
+        } else {
+            a.extend(["-ss".into(), format!("{:.4}", c.src_in), "-t".into(), format!("{:.4}", c.src_dur()), "-i".into(), path]);
+        }
     }
     let music: Vec<&MusicItem> = p.music.iter().filter(|m| m.dur() > 0.0 && m.start < total).collect();
     for m in &music {
@@ -2189,8 +2648,22 @@ pub fn render_plan(p: &Project, out: &Path, font: Option<&[u8]>) -> RenderPlan {
     for (i, c) in clips.iter().enumerate() {
         let d = c.dur();
         let sp = c.speed.max(0.01);
+        // Speglun og snúningur (sama röð og í forskoðuninni).
+        let mut geom = String::new();
+        if c.mirror {
+            geom += "hflip,";
+        }
+        geom += match c.rotate % 4 {
+            1 => "transpose=1,",
+            2 => "hflip,vflip,",
+            3 => "transpose=2,",
+            _ => "",
+        };
+        let adj = crate::edit_fx::ffmpeg_filter(c.look_adjust());
+        let start = if c.hold.is_some() { "trim=end_frame=1,setpts=PTS-STARTPTS".to_string() } else { format!("setpts=(PTS-STARTPTS)/{sp:.6}") };
         f += &format!(
-            "[{i}:v:0]setpts=(PTS-STARTPTS)/{sp:.6},fps={fps:.4},{fit},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=2,trim=duration={d:.4},setpts=PTS-STARTPTS"
+            "[{i}:v:0]{start},{geom}fps={fps:.4},{fit},setsar=1{adj},format=yuv420p,tpad=stop_mode=clone:stop_duration={:.4},trim=duration={d:.4},setpts=PTS-STARTPTS",
+            d + 2.0
         );
         if c.fade_in > 0.0 {
             f += &format!(",fade=t=in:st=0:d={:.3}", c.fade_in);
@@ -2198,8 +2671,9 @@ pub fn render_plan(p: &Project, out: &Path, font: Option<&[u8]>) -> RenderPlan {
         if c.fade_out > 0.0 {
             f += &format!(",fade=t=out:st={:.3}:d={:.3}", (d - c.fade_out).max(0.0), c.fade_out);
         }
-        f += &format!("[v{i}];");
-        if c.has_audio() && !c.muted && c.volume > 0.0 {
+        // xfade þarf fastan rammahraða og sama tímagrunn á báðum inntökum.
+        f += &format!(",settb=AVTB,fps={fps:.4}[v{i}];");
+        if c.has_audio() && !c.muted && c.volume > 0.0 && c.hold.is_none() {
             f += &format!("[{i}:a:0]asetpts=PTS-STARTPTS");
             if (c.speed - 1.0).abs() > 1e-3 {
                 f += &format!(",{}", atempo_chain(c.speed));
@@ -2216,10 +2690,30 @@ pub fn render_plan(p: &Project, out: &Path, font: Option<&[u8]>) -> RenderPlan {
             f += &format!("anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={d:.4},aformat=sample_fmts=fltp,asetpts=PTS-STARTPTS[a{i}];");
         }
     }
-    for i in 0..clips.len() {
-        f += &format!("[v{i}][a{i}]");
+    // Mynd: skeytt saman, með millifærslum (xfade) þar sem þær eru. Fyrri klippan heldur síðasta
+    // rammanum í lengd millifærslunnar, svo heildarlengdin helst sú sama og hljóðið passar.
+    let mut cur = "v0".to_string();
+    let mut acc = clips[0].dur();
+    for (i, c) in clips.iter().enumerate().skip(1) {
+        match c.trans {
+            Some(tr) if tr.dur > 0.0 => {
+                f += &format!(
+                    "[{cur}]tpad=stop_mode=clone:stop_duration={:.4}[p{i}];[p{i}][v{i}]xfade=transition={}:duration={:.4}:offset={acc:.4}[x{i}];",
+                    tr.dur,
+                    tr.kind.xfade(),
+                    tr.dur
+                );
+            }
+            _ => f += &format!("[{cur}][v{i}]concat=n=2:v=1:a=0,settb=AVTB,fps={fps:.4}[x{i}];"),
+        }
+        cur = format!("x{i}");
+        acc += c.dur();
     }
-    f += &format!("concat=n={}:v=1:a=1[vcat][acat];", clips.len());
+    f += &format!("[{cur}]null[vcat];");
+    for i in 0..clips.len() {
+        f += &format!("[a{i}]");
+    }
+    f += &format!("concat=n={}:v=0:a=1[acat];", clips.len());
 
     // Textar.
     let texts: Vec<&TextItem> = p.texts.iter().filter(|x| !x.text.trim().is_empty() && x.start < total && x.dur > 0.0).collect();
@@ -2235,7 +2729,10 @@ pub fn render_plan(p: &Project, out: &Path, font: Option<&[u8]>) -> RenderPlan {
                     TextPos::Center => "(h-text_h)/2",
                     TextPos::Bottom => "h-h*0.08-text_h",
                 };
-                let bx = if x.background { format!(":box=1:boxcolor=black@0.55:boxborderw={}", (fs as f32 * 0.3).round() as u32) } else { String::new() };
+                let mut bx = if x.background { format!(":box=1:boxcolor=black@0.55:boxborderw={}", (fs as f32 * 0.3).round() as u32) } else { String::new() };
+                if x.outline {
+                    bx += &format!(":borderw={}:bordercolor=black", ((fs as f32 * 0.06).round() as u32).max(1));
+                }
                 if j > 0 {
                     f += ",";
                 }
@@ -2339,6 +2836,9 @@ fn run_ffmpeg(tools: &Tools, plan: &RenderPlan, work: &Path, out: &Path, shared:
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let log = err_thread.join().unwrap_or_default();
+    if std::env::var_os("RYNIR_RENDER_DEBUG").is_some() {
+        eprintln!("ffmpeg {}\n{log}", plan.args.join(" "));
+    }
     if cancel.load(Ordering::SeqCst) {
         let _ = std::fs::remove_file(out);
         return Err(t("Hætt við útflutning.", "Rendering cancelled.").to_string());

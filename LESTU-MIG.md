@@ -44,8 +44,13 @@ Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og 
 2. Dragðu klippu til hliðar til að breyta röðinni. Dragðu enda klippu til að stytta hana.
 3. Settu spilunarlínuna þar sem á að skera og ýttu á **S** (eða *Klippa hér*). Veldu
    óþarfa bút og ýttu á **Delete**. Ctrl+Z afturkallar.
-4. Veldu klippu til að breyta **hraða** (0,25×–4×), **hljóðstyrk** og **dofnun** inn/út
-   (spjaldið hægra megin). **Ctrl+D** afritar.
+4. Veldu klippu til að breyta **hraða** (0,25×–4×), **hljóðstyrk**, **dofnun** inn/út,
+   **litum** (birta, birtuskil, mettun, hlýja), **litasíu** (Líflegt, Hlýtt, Svalt,
+   Svarthvítt, Fölt, Dimmt) og til að **spegla** eða **snúa** (spjaldið hægra megin).
+   **Ctrl+D** afritar. **F** frystir rammann við spilunarlínuna (3 s kyrrmynd).
+   Ljósmyndir má líka setja á tímalínuna (3 s hver).
+   Smelltu á **skil tveggja klippa** (◆) til að setja inn **millifærslu**: blöndun, gegnum svart,
+   þurrka eða renna.
 5. **T** (eða *+ Texti*) setur texta á myndina; veldu staðsetningu, stærð, lit og bakgrunn.
 6. **+ Tónlist…** setur hljóðskrá undir myndina (eða dragðu hljóðskrá úr Explorer/Finder inn).
 7. Ekkert valið (Esc): veldu **snið** – upprunalegt, 16:9, 9:16 (Reels/TikTok), 1:1 eða 4:5,
