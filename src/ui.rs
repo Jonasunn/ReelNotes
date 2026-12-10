@@ -104,7 +104,7 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
 fn ui_tabs(app: &mut RynirApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let n = app.edit.clips.len();
+        let n = app.edit.clip_count();
         let edit_label = if n > 0 { tf!("✂  Klippa ({n})", "✂  Edit ({n})") } else { t("✂  Klippa", "✂  Edit").to_string() };
         let tabs = [
             (MainTab::Review, t("▶  Rýna", "▶  Review").to_string(), t("Skoða myndbönd og skrifa athugasemdir (Ctrl+1)", "Watch videos and write notes (Ctrl+1)")),

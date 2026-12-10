@@ -373,10 +373,19 @@ impl RynirApp {
         }
         app.start_list(&ctx);
         app.start_scan(&ctx);
-        if !args.edit.is_empty() {
+        if let Some(pf) = &args.project {
+            let tools = app.tools.clone();
+            if let Some(p) = std::fs::read_to_string(pf).ok().and_then(|s| crate::edit::parse_project(&s)) {
+                app.edit.start_with_project(tools.as_ref(), p);
+                app.main_tab = MainTab::Edit;
+            }
+        } else if !args.edit.is_empty() {
             let tools = app.tools.clone();
             app.edit.start_with(tools.as_ref(), &args.edit);
             app.main_tab = MainTab::Edit;
+        }
+        if let Some(s) = args.at {
+            app.edit.playhead = s.max(0.0);
         }
         if let Some(p) = args.open {
             app.open_media(&p);
@@ -1131,7 +1140,9 @@ impl RynirApp {
     pub fn handle_keys(&mut self, ctx: &egui::Context) {
         // Mappa eða myndband dregið inn í gluggann úr Explorer/Finder.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        if let Some(p) = dropped.first() {
+        // Í klippiflipanum fara myndbönd á tímalínuna og hljóðskrár á tónlistarrásina.
+        let used_by_edit = self.main_tab == MainTab::Edit && !dropped.is_empty() && crate::edit::take_dropped(self, &dropped);
+        if let Some(p) = dropped.first().filter(|_| !used_by_edit) {
             let s = p.display().to_string();
             self.settings.show_library = true;
             self.go_to_input(ctx, &s);

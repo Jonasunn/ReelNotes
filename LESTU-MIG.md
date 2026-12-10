@@ -44,8 +44,15 @@ Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og 
 2. Dragðu klippu til hliðar til að breyta röðinni. Dragðu enda klippu til að stytta hana.
 3. Settu spilunarlínuna þar sem á að skera og ýttu á **S** (eða *Klippa hér*). Veldu
    óþarfa bút og ýttu á **Delete**. Ctrl+Z afturkallar.
-4. Smelltu á **Flytja út myndband…** og veldu nafn. ffmpeg setur allt saman í eina MP4-skrá
-   (H.264 + AAC) í stærð og rammahraða fyrstu klippunnar; mappan opnast þegar það er búið.
+4. Veldu klippu til að breyta **hraða** (0,25×–4×), **hljóðstyrk** og **dofnun** inn/út
+   (spjaldið hægra megin). **Ctrl+D** afritar.
+5. **T** (eða *+ Texti*) setur texta á myndina; veldu staðsetningu, stærð, lit og bakgrunn.
+6. **+ Tónlist…** setur hljóðskrá undir myndina (eða dragðu hljóðskrá úr Explorer/Finder inn).
+7. Ekkert valið (Esc): veldu **snið** – upprunalegt, 16:9, 9:16 (Reels/TikTok), 1:1 eða 4:5,
+   *Passa* eða *Fylla* – gæði og rammahraða.
+8. Ctrl+hjól eykur aðdrátt á tímalínunni; hlutir grípa í brúnir (Shift slekkur á því).
+9. Smelltu á **Flytja út…** og veldu nafn. ffmpeg setur allt saman í eina MP4-skrá
+   (H.264 + AAC); mappan opnast þegar það er búið.
 
 Upprunalegu skrárnar breytast aldrei. Tímalínan geymist á tölvunni þinni á milli keyrslna.
 

@@ -41,6 +41,10 @@ pub struct Args {
     pub edit: Vec<PathBuf>,
     /// `--render <út.mp4>` með `--edit`: setur klippurnar saman án glugga.
     pub render: Option<PathBuf>,
+    /// `--project <verkefni.json>`: opnar klippiflipann með þessu verkefni (eða flytur það út með `--render`).
+    pub project: Option<PathBuf>,
+    /// `--at <sekúndur>`: spilunarlínan í klippiflipanum byrjar hér.
+    pub at: Option<f64>,
 }
 
 fn parse_args() -> Args {
@@ -60,6 +64,8 @@ fn parse_args() -> Args {
         show_compress: false,
         edit: Vec::new(),
         render: None,
+        project: None,
+        at: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -88,6 +94,8 @@ fn parse_args() -> Args {
                 }
             }
             "--render" => args.render = it.next().map(PathBuf::from),
+            "--project" => args.project = it.next().map(PathBuf::from),
+            "--at" => args.at = it.next().and_then(|s| s.parse().ok()),
             other if !other.starts_with('-') => args.open = Some(PathBuf::from(other)),
             _ => {}
         }
@@ -174,7 +182,16 @@ fn main() -> eframe::Result<()> {
         let s = settings::Settings::load();
         let r = media::Tools::find(&s.ffmpeg_dir)
             .ok_or_else(|| "ffmpeg fannst ekki".to_string())
-            .and_then(|tl| edit::headless_render(&tl, &args.edit, &out));
+            .and_then(|tl| {
+                let project = match &args.project {
+                    Some(p) => {
+                        let s = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+                        Some(edit::parse_project(&s).ok_or_else(|| "Ólæsilegt verkefni (--project)".to_string())?)
+                    }
+                    None => None,
+                };
+                edit::headless_render(&tl, &args.edit, project, &out)
+            });
         match r {
             Ok(()) => {
                 println!("{}", out.display());

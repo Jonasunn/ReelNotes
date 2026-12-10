@@ -52,13 +52,23 @@ impl AudioOut {
     }
 
     pub fn start(&mut self, tools: &Tools, path: &Path, seconds: f64, volume: f32) {
+        self.start_filtered(tools, path, seconds, volume, None);
+    }
+
+    /// Eins og `start`, með ffmpeg-hljóðsíu (t.d. `atempo=2.0` fyrir hraða klippu).
+    pub fn start_filtered(&mut self, tools: &Tools, path: &Path, seconds: f64, volume: f32, filter: Option<&str>) {
         self.stop();
-        let child = command(&tools.ffmpeg)
-            .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        let mut cmd = command(&tools.ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"])
             .args(["-ss", &format!("{:.4}", seconds.max(0.0))])
             .arg("-i")
             .arg(path)
-            .args(["-vn", "-sn", "-f", "s16le", "-acodec", "pcm_s16le"])
+            .args(["-vn", "-sn"]);
+        if let Some(f) = filter {
+            cmd.args(["-af", f]);
+        }
+        let child = cmd
+            .args(["-f", "s16le", "-acodec", "pcm_s16le"])
             .args(["-ac", &CHANNELS.to_string(), "-ar", &RATE.to_string(), "-"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

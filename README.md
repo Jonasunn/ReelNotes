@@ -30,11 +30,20 @@ Interface in **English** and **Icelandic**.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
 
 **Edit**
-- Drag videos from the library onto a timeline (or double-click them).
-- Reorder clips, trim their ends, split at the playhead (`S`), remove (`Delete`), undo/redo.
-- Preview with sound.
-- **Render video…** joins everything into one H.264/AAC MP4 with ffmpeg (size and frame rate of
-  the first clip). The original files are never changed.
+- Drag videos from the library onto a timeline (or double-click them, or drop files from
+  Explorer/Finder).
+- Reorder clips, trim their ends, split at the playhead (`S`), duplicate (`Ctrl+D`), remove
+  (`Delete`), undo/redo.
+- Per clip: speed 0.25×–4×, volume, mute, fade in/out.
+- Text track: titles on the picture (`T`) with position, size, colour and a dark background.
+- Music track: add a sound file under the video, with volume and fade in/out.
+- Format: original, 16:9, 9:16 (Reels/TikTok), 1:1 or 4:5 — fit (black bars) or fill (crop);
+  quality and frame rate.
+- Timeline zoom (`Ctrl`+wheel), scrolling, and snapping to clip edges and the playhead
+  (hold `Shift` to switch it off).
+- Preview with sound, text and fades.
+- **Render…** joins everything into one H.264/AAC MP4 with ffmpeg. The original files are never
+  changed.
 
 ## Download
 
