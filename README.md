@@ -45,6 +45,9 @@ Get the latest version under **[Releases](../../releases/latest)**:
 | `ReelNotes-Windows-portable.zip` | Windows without installing – unzip and run `ReelNotes.exe` |
 | `ReelNotes.dmg` | macOS 11+, Apple Silicon and Intel (ffmpeg included) |
 
+Installing on many Windows computers at once, with the shared folder already set:
+`ReelNotes-Setup.exe /SILENT /FOLDER="\\server\Videos"`
+
 Windows code signing: free code signing provided by SignPath.io, certificate by SignPath
 Foundation (see [Code signing policy](#code-signing-policy)). Until a version is signed, and on
 macOS where the app is not signed by Apple, the first start may show a warning:

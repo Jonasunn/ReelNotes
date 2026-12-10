@@ -64,12 +64,11 @@ breytast ekki.
 ## Uppsetning
 **Windows:** keyrðu `ReelNotes-Setup.exe` á hverri tölvu (í möppunni `dist`). Það þarf ekki
 stjórnandaréttindi; ffmpeg fylgir með, og flýtileið kemur í upphafsvalmyndina (og á skjáborðið
-ef hakað er við). Í uppsetningunni má gefa upp sameiginlegu möppuna, t.d.
-`\\netthjonn\Myndbond`; þá opnar ReelNotes hana sjálfkrafa. ReelNotes er fjarlægður í
-*Stillingar → Forrit*.
+ef hakað er við). Uppsetningin er á ensku. Sameiginlega mappan er valin í forritinu sjálfu
+með „Mappa…“. ReelNotes er fjarlægður í *Stillingar → Forrit*.
 
-Uppsetning á margar tölvur í einu, án glugga:
-`ReelNotes-Setup.exe /SILENT /MAPPA="\\netthjonn\Myndbond"`
+Uppsetning á margar tölvur í einu, án glugga og með sameiginlegu möppunni:
+`ReelNotes-Setup.exe /SILENT /FOLDER="\\netthjonn\Myndbond"`
 
 Til að smíða uppsetningarforritið aftur: settu upp Inno Setup (`winget install JRSoftware.InnoSetup`)
 og keyrðu `packaging\build-installer.ps1`.
