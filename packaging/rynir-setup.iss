@@ -59,6 +59,15 @@ Source: "rynir.ico"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\ReelNotes.exe"; IconFilename: "{app}\rynir.ico"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ReelNotes.exe"; IconFilename: "{app}\rynir.ico"; Tasks: desktopicon
 
+[Registry]
+; Right-click menu on video files in Explorer ("Open with ReelNotes" / "Compress for Púls Media").
+; ReelNotes adds these itself for the current user every time it starts (in the chosen
+; language, also for the portable version). The installer only removes them on uninstall.
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\ReelNotesPuls"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\ReelNotesPuls"; Flags: uninsdeletekey dontcreatekey
+
 [Run]
 ; Pings on the local network (UDP port 47811). When installed for all users (as administrator)
 ; the firewall rule is added here, so nobody gets a firewall question. Otherwise Windows asks

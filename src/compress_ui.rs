@@ -109,6 +109,23 @@ impl RynirApp {
         self.compress.queue.push_back(Queued { path: path.to_path_buf(), preset_name: name, settings: st, target });
     }
 
+    /// „Þjappa fyrir Púls Media“ (úr hægrismellsvalmynd Explorer): Púls-forstillingin, sama
+    /// hvaða forstilling er valin fyrir „Þjappa strax“. Yfirskrifar bara ef það er stillt svo.
+    pub fn compress_for_puls(&mut self, path: &Path) {
+        if self.compress.is_running(path) || self.compress.is_queued(path) {
+            return;
+        }
+        let (name, st) = preset_settings(compress::PULS);
+        let target = if self.settings.compress_overwrite { Some(Target::Overwrite) } else { None };
+        if let Some(Target::Overwrite) = &target {
+            if let Err(e) = compress::can_overwrite(path, &st) {
+                self.toast(e, true, None);
+                return;
+            }
+        }
+        self.compress.queue.push_back(Queued { path: path.to_path_buf(), preset_name: name, settings: st, target });
+    }
+
     pub fn open_compress_dialog(&mut self, path: &Path, ctx: &egui::Context) {
         let (name, st) = preset_settings(&self.settings.compress_preset);
         let (tx, rx) = channel();

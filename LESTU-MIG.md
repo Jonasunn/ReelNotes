@@ -40,6 +40,13 @@
 * **Draga út:** gríptu myndband í safninu og dragðu það yfir í Explorer/Finder, tölvupóst,
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
 * Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
+* **Ný mappa:** hægrismelltu á autt svæði í listanum (eða á möppu, í möpputrénu eða á
+  myndband) → *Ný mappa…*, skrifaðu nafnið og ýttu á Enter.
+* **Úr Explorer:** þegar ReelNotes hefur verið opnað einu sinni bætast tveir valkostir við
+  hægrismellsvalmyndina á .mp4- og .mov-skrám í Explorer: **Opna með ReelNotes** og
+  **Þjappa fyrir Púls Media**. Ef ReelNotes er þegar opið fer skráin þangað (enginn nýr
+  gluggi). Á Windows 11 eru þeir undir *Sýna fleiri valkosti* (Shift+F10). Á Mac er þetta
+  ekki komið enn.
 * **Eyða myndbandi:** hægrismelltu á það í safninu → *Eyða…*, eða veldu það og ýttu á
   **Delete** (á Mac Cmd+Backspace), og staðfestu (Enter eða *Eyða*). Myndbandið og
   athugasemdir þess fara í ruslafötuna (á Mac í ruslið) og má sækja þangað aftur. Á netdrifi

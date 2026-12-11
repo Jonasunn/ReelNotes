@@ -106,8 +106,57 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     }
     crate::compress_ui::ui_dialog(app, ctx);
     ui_delete_confirm(app, ctx);
+    ui_new_folder(app, ctx);
     ui_updates(app, ctx);
     crate::panels::ui_toasts(app, ctx);
+}
+
+/// „Ný mappa“: nafn á nýju möppunni.
+fn ui_new_folder(app: &mut RynirApp, ctx: &egui::Context) {
+    let Some(parent) = app.new_folder_in.clone() else { return };
+    let mut create = false;
+    let mut cancel = false;
+    egui::Modal::new(egui::Id::new("new_folder")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.heading(t("Ný mappa", "New folder"));
+        ui.label(RichText::new(crate::tf!("Í {}", "In {}", parent.display())).small().color(TEXT_DIM));
+        ui.add_space(6.0);
+        let r = ui.add(egui::TextEdit::singleline(&mut app.new_folder_name).desired_width(f32::INFINITY));
+        // nafnið valið í byrjun svo það megi skrifa beint yfir það
+        let first_id = egui::Id::new("new_folder_focused");
+        if !ui.data(|d| d.get_temp::<bool>(first_id).unwrap_or(false)) {
+            r.request_focus();
+            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+                let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(app.new_folder_name.chars().count()));
+                st.cursor.set_char_range(Some(all));
+                st.store(ui.ctx(), r.id);
+            }
+            ui.data_mut(|d| d.insert_temp(first_id, true));
+        }
+        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            create = true;
+        }
+        if let Some(e) = &app.new_folder_error {
+            ui.label(RichText::new(e).small().color(OPEN_RED));
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(RichText::new(t("Búa til", "Create")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+                create = true;
+            }
+            if ui.button(t("Hætta við", "Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                cancel = true;
+            }
+        });
+    });
+    if create && app.create_new_folder(ctx) {
+        ctx.data_mut(|d| d.remove::<bool>(egui::Id::new("new_folder_focused")));
+    }
+    if cancel {
+        app.new_folder_in = None;
+        app.new_folder_error = None;
+        ctx.data_mut(|d| d.remove::<bool>(egui::Id::new("new_folder_focused")));
+    }
 }
 
 /// „Eyða myndbandi?“ – staðfesting áður en skrá er eytt.
@@ -497,10 +546,6 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 }
             }
             ui.label(RichText::new(crate::tf!("ReelNotes {}", "ReelNotes {}", crate::updater::current_version())).small().color(TEXT_DIM));
-            ui.separator();
-            if coffee_button(ui).clicked() {
-                ui.close_menu();
-            }
             ui.separator();
             // Tungumál: alltaf sýnt á báðum málum svo auðvelt sé að finna það.
             ui.menu_button("🌐 Íslenska / English", |ui| {
@@ -1390,30 +1435,8 @@ fn ui_help(app: &mut RynirApp, ctx: &egui::Context) {
                 .color(TEXT_DIM),
             );
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Líkar þér ReelNotes?", "Like ReelNotes?")).color(TEXT_DIM));
-            coffee_button(ui);
-        });
     });
     app.show_help = open;
-}
-
-/// Hlekkur til að gefa höfundinum kaffibolla (opnast í vafra).
-pub const COFFEE_URL: &str = "https://paypal.me/jonasunn";
-
-fn coffee_button(ui: &mut egui::Ui) -> egui::Response {
-    let b = egui::Button::new(RichText::new(t("☕ Gefa höfundinum kaffi", "☕ Buy the author a coffee")).color(Color32::WHITE))
-        .fill(Color32::from_rgb(0x8A, 0x5A, 0x2B));
-    let r = ui.add(b).on_hover_text(t(
-        "Ef þér líkar forritið: opnar PayPal-síðu höfundarins í vafranum",
-        "If you like the program: opens the author's PayPal page in your browser",
-    ));
-    if r.clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(COFFEE_URL));
-    }
-    r
 }
 
 fn tool_button(ui: &mut egui::Ui, selected: bool, tool: Option<Tool>, tip: &str) -> bool {

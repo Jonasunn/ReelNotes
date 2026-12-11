@@ -19,6 +19,7 @@ mod panels;
 mod ping;
 mod review;
 mod settings;
+mod shell_menu;
 mod trash;
 mod ui;
 mod updater;
@@ -53,6 +54,8 @@ pub struct Args {
     pub project: Option<PathBuf>,
     /// `--at <sekúndur>`: spilunarlínan í klippiflipanum byrjar hér.
     pub at: Option<f64>,
+    /// `--compress-puls <myndband>`: „Þjappa fyrir Púls Media“ úr hægrismellsvalmynd Explorer.
+    pub compress_puls: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -74,6 +77,7 @@ fn parse_args() -> Args {
         render: None,
         project: None,
         at: None,
+        compress_puls: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -104,6 +108,7 @@ fn parse_args() -> Args {
             "--render" => args.render = it.next().map(PathBuf::from),
             "--project" => args.project = it.next().map(PathBuf::from),
             "--at" => args.at = it.next().and_then(|s| s.parse().ok()),
+            "--compress-puls" => args.compress_puls = it.next().map(PathBuf::from),
             other if !other.starts_with('-') => args.open = Some(PathBuf::from(other)),
             _ => {}
         }
@@ -217,6 +222,23 @@ fn main() -> eframe::Result<()> {
             std::process::exit(1);
         }
         return Ok(());
+    }
+    // Hægrismellt á myndband í Explorer („Opna með ReelNotes“ / „Þjappa fyrir Púls Media“):
+    // ef ReelNotes er þegar opið fær það skipunina og ekkert nýtt gluggi opnast.
+    if args.screenshot.is_none() && args.frame.is_none() && !args.play && !args.show_compress {
+        let fwd = match (&args.compress_puls, &args.open) {
+            (Some(p), _) => Some(("puls", p.clone())),
+            (None, Some(p)) => Some(("open", p.clone())),
+            _ => None,
+        };
+        if let Some((cmd, p)) = fwd {
+            let abs = std::path::absolute(&p).unwrap_or(p);
+            // (prófun: RYNIR_LAN_PORT velur annað port, eins og í forritinu sjálfu)
+            let port = std::env::var("RYNIR_LAN_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(lan::PORT);
+            if lan::Lan::forward_to(port, cmd, &abs.to_string_lossy()) {
+                return Ok(());
+            }
+        }
     }
     let screenshot_mode = args.screenshot.is_some();
     let mut viewport = egui::ViewportBuilder::default()

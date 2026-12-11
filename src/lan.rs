@@ -40,6 +40,12 @@ struct Packet {
     ping: Option<Ping>,
     #[serde(default)]
     ack: Option<String>,
+    /// Skipun frá ReelNotes sem var ræst á sömu tölvu (t.d. úr hægrismellsvalmynd Explorer):
+    /// „open“ eða „puls“, og slóð myndbandsins.
+    #[serde(default)]
+    cmd: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +79,8 @@ struct Shared {
 pub struct Lan {
     shared: Arc<Shared>,
     pub incoming: Receiver<Ping>,
+    /// Skipanir frá ReelNotes sem var ræst aftur á þessari tölvu: (skipun, slóð).
+    pub commands: Receiver<(String, String)>,
     pub deliveries: Receiver<Delivery>,
     delivery_tx: Sender<Delivery>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -89,6 +97,8 @@ impl Shared {
             reply: false,
             ping: None,
             ack: None,
+            cmd: None,
+            path: None,
         }
     }
 
@@ -157,6 +167,7 @@ impl Lan {
             acks: Mutex::new(HashSet::new()),
         });
         let (in_tx, incoming) = channel();
+        let (cmd_tx, commands) = channel::<(String, String)>();
         let (delivery_tx, deliveries) = channel();
 
         // Móttaka
@@ -171,6 +182,17 @@ impl Lan {
                     let Ok((n, from)) = s.socket.recv_from(&mut buf) else { continue };
                     let Ok(p) = serde_json::from_slice::<Packet>(&buf[..n]) else { continue };
                     if p.app != APP || p.id == s.me {
+                        continue;
+                    }
+                    // Skipun frá ReelNotes á sömu tölvu (bara tekið við frá tölvunni sjálfri).
+                    if p.kind == "cmd" {
+                        if let (true, Some(c), Some(path)) = (from.ip().is_loopback(), p.cmd.clone(), p.path.clone()) {
+                            let mut ack = s.packet("ack");
+                            ack.ack = Some(format!("cmd:{path}"));
+                            s.send(&ack, SocketAddr::new(from.ip(), if p.port > 0 { p.port } else { from.port() }));
+                            let _ = cmd_tx.send((c, path));
+                            wake_recv();
+                        }
                         continue;
                     }
                     // svarað á portið sem hin tölvan sagðist hlusta á
@@ -231,7 +253,45 @@ impl Lan {
             })
             .map_err(|e| e.to_string())?;
 
-        Ok(Lan { shared, incoming, deliveries, delivery_tx, wake })
+        Ok(Lan { shared, incoming, commands, deliveries, delivery_tx, wake })
+    }
+
+    /// Ef ReelNotes er þegar opið á þessari tölvu: senda því skipunina („open“/„puls“ og slóð)
+    /// og skila `true`, svo nýja eintakið geti lokað sér í stað þess að opna annan glugga.
+    pub fn forward_to_running(cmd: &str, path: &str) -> bool {
+        Self::forward_to(PORT, cmd, path)
+    }
+
+    pub fn forward_to(target_port: u16, cmd: &str, path: &str) -> bool {
+        let Ok(sock) = UdpSocket::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))) else { return false };
+        let _ = sock.set_read_timeout(Some(Duration::from_millis(400)));
+        let port = sock.local_addr().map(|a| a.port()).unwrap_or(0);
+        let p = Packet {
+            app: APP.into(),
+            kind: "cmd".into(),
+            id: format!("forward-{}", std::process::id()),
+            name: String::new(),
+            port,
+            reply: false,
+            ping: None,
+            ack: None,
+            cmd: Some(cmd.into()),
+            path: Some(path.into()),
+        };
+        let Ok(bytes) = serde_json::to_vec(&p) else { return false };
+        let want = format!("cmd:{path}");
+        let mut buf = vec![0u8; 4096];
+        for _ in 0..3 {
+            let _ = sock.send_to(&bytes, SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, target_port)));
+            while let Ok((n, _)) = sock.recv_from(&mut buf) {
+                if let Ok(a) = serde_json::from_slice::<Packet>(&buf[..n]) {
+                    if a.kind == "ack" && a.ack.as_deref() == Some(want.as_str()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn set_name(&self, name: &str) {
@@ -313,6 +373,18 @@ mod tests {
 
     fn ping(to: &str, id: &str) -> Ping {
         Ping { id: id.into(), from: "Anna".into(), to: to.into(), video: "C:\\x.mp4".into(), rel: None, frame: Some(5), text: "Laga litinn".into(), created: 1 }
+    }
+
+    #[test]
+    fn second_launch_hands_file_to_running_copy() {
+        let port = 47971;
+        let running = Lan::start("Anna", port, port).unwrap();
+        assert!(Lan::forward_to(port, "puls", r"C:\Verk\klippa.mp4"), "the running copy didn't answer");
+        let (cmd, path) = running.commands.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(cmd, "puls");
+        assert_eq!(path, r"C:\Verk\klippa.mp4");
+        // enginn að hlusta: skilar false (og nýtt eintak opnast)
+        assert!(!Lan::forward_to(47972, "open", "x.mp4"));
     }
 
     #[test]

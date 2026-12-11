@@ -284,6 +284,10 @@ pub struct RynirApp {
     pub lib_select_scroll: bool,
     /// Myndband sem bíður staðfestingar á eyðingu („Eyða…“ í safninu).
     pub delete_confirm: Option<PathBuf>,
+    /// „Ný mappa…“: mappan sem nýja mappan fer í, nafnið sem verið er að skrifa og villa.
+    pub new_folder_in: Option<PathBuf>,
+    pub new_folder_name: String,
+    pub new_folder_error: Option<String>,
     /// Prófun (RYNIR_TEST_CLICKS með „ms“): hvar hver smellur er staddur.
     pub test_click_steps: HashMap<usize, u8>,
     pub test_ping_sent: bool,
@@ -443,6 +447,9 @@ impl RynirApp {
             lib_select: None,
             lib_select_scroll: false,
             delete_confirm: None,
+            new_folder_in: None,
+            new_folder_name: String::new(),
+            new_folder_error: None,
             test_click_steps: HashMap::new(),
             test_ping_sent: false,
             test_ping_reported: false,
@@ -510,6 +517,23 @@ impl RynirApp {
         }
         if let Some(s) = args.at {
             app.editor_mut().playhead = s.max(0.0);
+        }
+        // Hægrismellsvalmynd Explorer á .mp4/.mov („Opna með ReelNotes“, „Þjappa fyrir Púls Media“).
+        if app.screenshot.is_none() {
+            let lang = app.settings.language;
+            std::thread::spawn(move || {
+                if let Err(e) = crate::shell_menu::register(lang) {
+                    eprintln!("ReelNotes: could not add the Explorer menu: {e}");
+                }
+            });
+        }
+        // „Þjappa fyrir Púls Media“ úr Explorer: opna möppu myndbandsins og byrja að þjappa.
+        if let Some(p) = args.compress_puls.clone() {
+            let p = std::path::absolute(&p).unwrap_or(p);
+            if let Some(dir) = p.parent() {
+                app.navigate(&ctx, dir.to_path_buf(), true);
+            }
+            app.compress_for_puls(&p);
         }
         if let Some(p) = args.open.as_ref().filter(|p| is_edit_project(p)).cloned() {
             app.main_tab = MainTab::Edit;
@@ -1393,6 +1417,47 @@ impl RynirApp {
         }
     }
 
+    /// Býr til möppuna `new_folder_name` inni í `new_folder_in`. Skilar `true` ef það tókst.
+    pub fn create_new_folder(&mut self, ctx: &egui::Context) -> bool {
+        let Some(parent) = self.new_folder_in.clone() else { return false };
+        let name = self.new_folder_name.trim().to_string();
+        if name.is_empty() {
+            self.new_folder_error = Some(crate::i18n::t("Skrifaðu nafn á möppuna.", "Type a name for the folder.").into());
+            return false;
+        }
+        if name.chars().any(|c| "<>:\"/\\|?*".contains(c) || c.is_control()) || name == "." || name == ".." || name.ends_with('.') {
+            self.new_folder_error = Some(crate::i18n::t(
+                "Nafnið má ekki innihalda  < > : \" / \\ | ? *  né enda á punkti.",
+                "The name can't contain  < > : \" / \\ | ? *  or end with a full stop.",
+            ).into());
+            return false;
+        }
+        let dir = parent.join(&name);
+        if dir.exists() {
+            self.new_folder_error = Some(crate::tf!("„{name}“ er þegar til hér.", "\"{name}\" already exists here."));
+            return false;
+        }
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                // tréð og listinn lesin aftur svo nýja mappan sjáist strax
+                self.tree_children.remove(&parent);
+                self.tree_open.insert(parent.clone());
+                if self.browse_root().as_ref() == Some(&parent) {
+                    self.list_rx = None;
+                    self.start_list(ctx);
+                }
+                self.say(crate::tf!("Mappan „{name}“ var búin til", "Folder \"{name}\" was created"));
+                self.new_folder_in = None;
+                self.new_folder_error = None;
+                true
+            }
+            Err(e) => {
+                self.new_folder_error = Some(crate::tf!("Gat ekki búið til möppuna: {e}", "Couldn't create the folder: {e}"));
+                false
+            }
+        }
+    }
+
     /// Eyðir myndbandi (og athugasemdaskrá þess): í ruslafötuna, eða varanlega á netdrifi.
     pub fn delete_video(&mut self, ctx: &egui::Context, path: &Path) {
         // Myndbandið má ekki vera opið á meðan því er eytt (Windows læsir skrám í notkun).
@@ -1479,6 +1544,29 @@ impl RynirApp {
     fn poll_lan(&mut self, ctx: &egui::Context) {
         let Some(lan) = &self.lan else { return };
         lan.set_name(&self.settings.user_name);
+        // Skipanir frá ReelNotes sem var ræst aftur (hægrismellt á myndband í Explorer).
+        let mut cmds = vec![];
+        while let Ok(c) = lan.commands.try_recv() {
+            cmds.push(c);
+        }
+        for (cmd, path) in cmds {
+            let p = PathBuf::from(&path);
+            self.set_tab(MainTab::Review);
+            if let Some(dir) = p.parent() {
+                self.navigate(ctx, dir.to_path_buf(), true);
+            }
+            match cmd.as_str() {
+                "puls" => {
+                    self.compress_for_puls(&p);
+                    self.say(crate::tf!("Þjappa {} fyrir Púls…", "Compressing {} for Púls…", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+                }
+                _ => self.open_media(&p),
+            }
+            // koma glugganum fram fyrir önnur forrit
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        let Some(lan) = &self.lan else { return };
         let mut got = false;
         while let Ok(p) = lan.incoming.try_recv() {
             // ping til einhvers annars (t.d. eftir nafnabreytingu) er hunsað

@@ -42,6 +42,10 @@ Interface in **English** and **Icelandic**.
 - Export a change list as HTML with frame pictures.
 - Compress videos with ffmpeg presets.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
+- New folder (right-click in the list or the folder tree → *New folder…*).
+- Windows Explorer: right-click an .mp4/.mov → **Open with ReelNotes** or **Compress for Púls
+  Media** (added for the current user when ReelNotes starts; on Windows 11 under *Show more
+  options*). If ReelNotes is already open, the file goes to that window.
 - Delete a video (right-click → *Delete…*): it goes to the Recycle Bin / Trash together with
   its notes. On a network drive, which has no Recycle Bin, you're warned that it's permanent.
 
@@ -161,8 +165,7 @@ Every release must be approved by an approver before it is signed.
 
 This program will not transfer any information to other networked systems unless specifically
 requested by the user or the person installing or operating it. ReelNotes only reads and writes
-video and note files in the folders you choose (for example a shared network drive). The
-"Buy the author a coffee" button opens a web page in your browser only when you click it.
+video and note files in the folders you choose (for example a shared network drive).
 
 On the **local network** ReelNotes announces itself (your ReelNotes name) every few seconds
 so colleagues can ping you, and sends pings directly to their computers. Nothing leaves the
@@ -180,8 +183,7 @@ Things that use the internet, and only when you ask for them:
 
 ## Support
 
-If ReelNotes is useful to you, you can [buy the author a coffee ☕](https://paypal.me/jonasunn)
-(also under **Help** in the program).
+If ReelNotes is useful to you, you can [buy the author a coffee ☕](https://paypal.me/jonasunn).
 
 ## Licence
 

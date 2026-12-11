@@ -199,6 +199,8 @@ enum LibAction {
     AddToEdit(PathBuf),
     Reveal(PathBuf),
     Delete(PathBuf),
+    /// Búa til nýja möppu inni í þessari möppu.
+    NewFolder(PathBuf),
     Copy(String),
     TogglePin(String),
     GoInput,
@@ -530,6 +532,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
         let folders = listing.map(|l| l.folders.clone()).unwrap_or_default();
         let videos = listing.map(|l| l.videos.clone()).unwrap_or_default();
+        let here = cur_dir.clone().filter(|d| !crate::drives::is_computer(d));
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for f in &folders {
                 folder_row(app, ui, f, &mut acts);
@@ -539,6 +542,17 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             for item in &videos {
                 video_row(app, ui, item, current.as_ref(), &mut acts);
+            }
+            // Autt svæði fyrir neðan: hægrismella → Ný mappa (eins og í Explorer/Finder)
+            if let Some(dir) = &here {
+                let rest = ui.available_size().max(Vec2::new(ui.available_width(), 40.0));
+                let (_, r) = ui.allocate_exact_size(rest, Sense::click());
+                r.context_menu(|ui| {
+                    if ui.button(t("📁 Ný mappa…", "📁 New folder…")).clicked() {
+                        acts.push(LibAction::NewFolder(dir.clone()));
+                        ui.close_menu();
+                    }
+                });
             }
         });
     }
@@ -561,6 +575,11 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             LibAction::Reveal(p) if crate::drives::is_computer(&p) => {}
             LibAction::Reveal(p) => crate::media::reveal_in_system(&p),
             LibAction::Delete(p) => app.delete_confirm = Some(p),
+            LibAction::NewFolder(p) => {
+                app.new_folder_in = Some(p);
+                app.new_folder_name = t("Ný mappa", "New folder").to_string();
+                app.new_folder_error = None;
+            }
             LibAction::Copy(s) => {
                 ctx.copy_text(s);
                 app.say(t("Slóð afrituð", "Path copied"));
@@ -661,6 +680,10 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
     resp.context_menu(|ui| {
         if ui.button(t("Opna", "Open")).clicked() {
             acts.push(LibAction::Navigate(f.path.clone()));
+            ui.close_menu();
+        }
+        if ui.button(t("📁 Ný mappa hér inni…", "📁 New folder inside…")).clicked() {
+            acts.push(LibAction::NewFolder(f.path.clone()));
             ui.close_menu();
         }
         if ui.button(tf!("Opna í {}", "Open in {}", file_manager())).clicked() {
@@ -898,6 +921,12 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
             acts.push(LibAction::Copy(item.path.display().to_string()));
             ui.close_menu();
         }
+        if let Some(dir) = item.path.parent() {
+            if ui.button(t("📁 Ný mappa…", "📁 New folder…")).clicked() {
+                acts.push(LibAction::NewFolder(dir.to_path_buf()));
+                ui.close_menu();
+            }
+        }
         ui.separator();
         if ui.button(RichText::new(t("🗑 Eyða…", "🗑 Delete…")).color(OPEN_RED)).clicked() {
             acts.push(LibAction::Delete(item.path.clone()));
@@ -1069,6 +1098,10 @@ fn tree_ui(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, acts: &mu
                             }
                         }
                         resp.context_menu(|ui| {
+                            if !crate::drives::is_computer(&r.path) && ui.button(t("📁 Ný mappa hér inni…", "📁 New folder inside…")).clicked() {
+                                acts.push(LibAction::NewFolder(r.path.clone()));
+                                ui.close_menu();
+                            }
                             if ui.button(tf!("Opna í {}", "Open in {}", file_manager())).clicked() {
                                 acts.push(LibAction::Reveal(r.path.clone()));
                                 ui.close_menu();
