@@ -105,8 +105,61 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
         ui_help(app, ctx);
     }
     crate::compress_ui::ui_dialog(app, ctx);
+    ui_delete_confirm(app, ctx);
     ui_updates(app, ctx);
     crate::panels::ui_toasts(app, ctx);
+}
+
+/// „Eyða myndbandi?“ – staðfesting áður en skrá er eytt.
+fn ui_delete_confirm(app: &mut RynirApp, ctx: &egui::Context) {
+    let Some(path) = app.delete_confirm.clone() else { return };
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let permanent = crate::trash::is_network(&path);
+    let notes = crate::review::review_file_for(&path).is_file();
+    let mut choice: Option<bool> = None;
+    egui::Modal::new(egui::Id::new("delete_confirm")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading(crate::tf!("Eyða {name}?", "Delete {name}?"));
+        ui.add_space(6.0);
+        ui.label(RichText::new(path.display().to_string()).small().color(TEXT_DIM));
+        ui.add_space(6.0);
+        if permanent {
+            ui.label(
+                RichText::new(t(
+                    "Skráin er á netdrifi, sem hefur enga ruslafötu: henni verður eytt varanlega og það er ekki hægt að afturkalla. Hún hverfur líka hjá öllum hinum.",
+                    "The file is on a network drive, which has no Recycle Bin: it will be deleted permanently and this can't be undone. It disappears for everyone else too.",
+                ))
+                .color(OPEN_RED),
+            );
+        } else {
+            ui.label(t(
+                "Skráin fer í ruslafötuna, svo hægt er að sækja hana þangað aftur.",
+                "The file goes to the Recycle Bin, so it can be restored from there.",
+            ));
+        }
+        if notes {
+            ui.label(RichText::new(t("Athugasemdir og teikningar við myndbandið fara með.", "Its notes and drawings go with it.")).small().color(TEXT_DIM));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let label = if permanent { t("Eyða varanlega", "Delete permanently") } else { t("Eyða", "Delete") };
+            let b = egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(Color32::from_rgb(0xC6, 0x3B, 0x34));
+            if ui.add(b).clicked() {
+                choice = Some(true);
+            }
+            if ui.button(t("Hætta við", "Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                choice = Some(false);
+            }
+        });
+    });
+    match choice {
+        Some(true) => {
+            app.delete_confirm = None;
+            app.delete_video(ctx, &path);
+        }
+        Some(false) => app.delete_confirm = None,
+        None => {}
+    }
 }
 
 /// Glugginn „Leita að uppfærslum“.

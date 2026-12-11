@@ -169,6 +169,7 @@ enum LibAction {
     OpenVideo(PathBuf),
     AddToEdit(PathBuf),
     Reveal(PathBuf),
+    Delete(PathBuf),
     Copy(String),
     TogglePin(String),
     GoInput,
@@ -518,6 +519,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.add_to_editor(vec![p]);
             }
             LibAction::Reveal(p) => crate::media::reveal_in_system(&p),
+            LibAction::Delete(p) => app.delete_confirm = Some(p),
             LibAction::Copy(s) => {
                 ctx.copy_text(s);
                 app.say(t("Slóð afrituð", "Path copied"));
@@ -848,6 +850,11 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         }
         if ui.button(t("Afrita slóð", "Copy path")).clicked() {
             acts.push(LibAction::Copy(item.path.display().to_string()));
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.button(RichText::new(t("🗑 Eyða…", "🗑 Delete…")).color(OPEN_RED)).clicked() {
+            acts.push(LibAction::Delete(item.path.clone()));
             ui.close_menu();
         }
     });

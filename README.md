@@ -38,6 +38,8 @@ Interface in **English** and **Icelandic**.
 - Export a change list as HTML with frame pictures.
 - Compress videos with ffmpeg presets.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
+- Delete a video (right-click → *Delete…*): it goes to the Recycle Bin / Trash together with
+  its notes. On a network drive, which has no Recycle Bin, you're warned that it's permanent.
 
 **Edit**
 - Double-click a video in the library (or drag it onto the Edit tab, or drop files from

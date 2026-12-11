@@ -36,6 +36,9 @@
 * **Draga út:** gríptu myndband í safninu og dragðu það yfir í Explorer/Finder, tölvupóst,
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
 * Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
+* **Eyða myndbandi:** hægrismelltu á það í safninu → *Eyða…* og staðfestu. Myndbandið og
+  athugasemdir þess fara í ruslafötuna (á Mac í ruslið) og má sækja þangað aftur. Á netdrifi
+  er engin ruslafata: þá er eytt varanlega og ReelNotes varar við því fyrst.
 
 ## Klippa – setja klippur saman
 Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og **Klippa**.

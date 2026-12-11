@@ -277,6 +277,8 @@ pub struct RynirApp {
     /// Myndband sem „Fara í möppu“ í bjöllunni merkir í safninu.
     pub lib_select: Option<PathBuf>,
     pub lib_select_scroll: bool,
+    /// Myndband sem bíður staðfestingar á eyðingu („Eyða…“ í safninu).
+    pub delete_confirm: Option<PathBuf>,
     pub test_ping_sent: bool,
     pub test_ping_reported: bool,
     /// Nýjasta pingið sem búið er að láta vita af í þessari keyrslu.
@@ -430,6 +432,7 @@ impl RynirApp {
             ping_paths: HashMap::new(),
             lib_select: None,
             lib_select_scroll: false,
+            delete_confirm: None,
             test_ping_sent: false,
             test_ping_reported: false,
             pings_notified: 0,
@@ -1325,6 +1328,36 @@ impl RynirApp {
         }
     }
 
+    /// Eyðir myndbandi (og athugasemdaskrá þess): í ruslafötuna, eða varanlega á netdrifi.
+    pub fn delete_video(&mut self, ctx: &egui::Context, path: &Path) {
+        // Myndbandið má ekki vera opið á meðan því er eytt (Windows læsir skrám í notkun).
+        if self.player.as_ref().map(|p| p.info.path.as_path() == path).unwrap_or(false) {
+            self.set_playing(false);
+            self.stop_audio();
+            self.player = None;
+        }
+        let mut files = vec![path.to_path_buf()];
+        files.extend(crate::trash::companions(path));
+        let permanent = crate::trash::is_network(path);
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        match crate::trash::delete(&files, permanent) {
+            Ok(()) => {
+                self.thumbs.remove(path);
+                if self.lib_select.as_deref() == Some(path) {
+                    self.lib_select = None;
+                }
+                self.say(if permanent {
+                    crate::tf!("{name} var eytt", "{name} was deleted")
+                } else {
+                    crate::tf!("{name} fór í ruslafötuna", "{name} was moved to the Recycle Bin")
+                });
+                self.start_list(ctx);
+                self.start_scan(ctx);
+            }
+            Err(e) => self.say(crate::tf!("Ekki tókst að eyða {name}: {e}", "Couldn't delete {name}: {e}")),
+        }
+    }
+
     /// Opnar möppu myndbandsins í safninu og velur myndbandið þar.
     pub fn go_to_ping_folder(&mut self, ctx: &egui::Context, ping: &crate::ping::Ping) {
         let Some(video) = self.ping_video_path(ping) else {
@@ -1929,11 +1962,16 @@ impl eframe::App for RynirApp {
         if let Ok(spec) = std::env::var("RYNIR_TEST_CLICKS") {
             let f = self.frame_count + 1;
             for c in spec.split(';') {
+                // „R“ á undan = hægrismellur
+                let (c, which) = match c.trim().strip_prefix('R') {
+                    Some(rest) => (rest, egui::PointerButton::Secondary),
+                    None => (c.trim(), egui::PointerButton::Primary),
+                };
                 let Some((xy, at)) = c.split_once('@') else { continue };
                 let (Some((x, y)), Ok(at)) = (xy.split_once(','), at.trim().parse::<u64>()) else { continue };
                 let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { continue };
                 let pos = egui::Pos2::new(x, y);
-                let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                let button = |pressed| egui::Event::PointerButton { pos, button: which, pressed, modifiers: Default::default() };
                 if f + 1 == at {
                     raw.events.push(egui::Event::PointerMoved(pos));
                 } else if f == at {

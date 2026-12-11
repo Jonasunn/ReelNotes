@@ -18,6 +18,7 @@ mod panels;
 mod ping;
 mod review;
 mod settings;
+mod trash;
 mod ui;
 mod updater;
 

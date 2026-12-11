@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -29,7 +29,7 @@ unicode-normalization = "0.1"
 version = "2.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
 raw-window-handle = "0.6"
 # Dráttur út á Windows með skeljaraðgerðum Windows (virkar líka á netdrifum).
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices"] }
