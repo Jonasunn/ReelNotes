@@ -539,40 +539,67 @@ fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
                         ui.label(RichText::new(t("Veldu sameiginlega möppu svo ping virki.", "Choose a shared folder so pings work.")).small().color(OPEN_RED));
                     }
                 }
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    for p in app.pings.iter().rev().take(50) {
+                let pings: Vec<crate::ping::Ping> = app.pings.iter().rev().take(50).cloned().collect();
+                egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                    for p in &pings {
                         let unread = p.created > app.settings.pings_read;
-                        let fr = egui::Frame::default()
+                        let found = app.ping_video_path(p);
+                        let folder = app.ping_folder_label(p, found.as_deref());
+                        egui::Frame::default()
                             .fill(if unread { PANEL_2 } else { PANEL })
                             .stroke(Line::new(1.0_f32, if unread { ACCENT } else { Color32::from_gray(60) }))
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
+                                // Hver sendi og hvenær
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&p.from).strong().color(if unread { Color32::WHITE } else { TEXT_DIM }));
+                                    ui.label(RichText::new(crate::tf!("Frá {}", "From {}", p.from)).strong().color(if unread { Color32::WHITE } else { TEXT_DIM }));
                                     ui.label(RichText::new(format!("· {}", crate::app::fmt_date(p.created))).small().color(TEXT_DIM));
+                                    if unread {
+                                        crate::panels::pill(ui, t("NÝTT", "NEW"), ACCENT, Color32::WHITE);
+                                    }
                                 });
-                                ui.add(egui::Label::new(RichText::new(crate::app::short(&p.text, 160))).wrap());
-                                ui.label(RichText::new(format!("🎞 {}", p.video_name())).small().color(ACCENT));
+                                ui.add(egui::Label::new(RichText::new(crate::app::short(&p.text, 200))).wrap());
+                                ui.add_space(2.0);
+                                // Hvar myndbandið er
+                                ui.add(egui::Label::new(RichText::new(format!("📁 {folder}")).small().color(TEXT_DIM)).wrap());
+                                let frame_txt = p.frame.map(|f| crate::tf!(" · rammi {f}", " · frame {f}")).unwrap_or_default();
+                                ui.label(RichText::new(format!("🎞 {}{frame_txt}", p.video_name())).small().color(ACCENT));
+                                ui.add_space(2.0);
+                                ui.horizontal(|ui| {
+                                    let ok = found.is_some();
+                                    let b = egui::Button::new(RichText::new(t("▶ Opna myndband", "▶ Open video")).color(Color32::WHITE)).fill(ACCENT);
+                                    if ui.add_enabled(ok, b).on_hover_text(t("Opnar myndbandið á réttum ramma", "Opens the video at the right frame")).clicked() {
+                                        open = Some((p.clone(), false));
+                                    }
+                                    if ui.add_enabled(ok, egui::Button::new(t("📁 Fara í möppu", "📁 Go to folder"))).on_hover_text(t("Opnar möppuna í safninu", "Opens the folder in the library")).clicked() {
+                                        open = Some((p.clone(), true));
+                                    }
+                                    if !ok {
+                                        ui.label(RichText::new(t("Fannst ekki á þessari tölvu", "Not found on this computer")).small().color(OPEN_RED))
+                                            .on_hover_text(&p.video);
+                                    }
+                                });
                             });
-                        let r = ui.interact(fr.response.rect, ui.id().with(("ping", p.id.as_str())), Sense::click());
-                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Opna myndbandið á rammanum", "Open the video at the frame")).clicked() {
-                            open = Some(p.clone());
-                        }
                         ui.add_space(4.0);
                     }
                 });
             });
         });
-    // Smellt utan við listann: loka.
-    if area.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| anchor.contains(p)).unwrap_or(false)) {
+    // Smellt utan við listann (en ekki á bjölluna sjálfa, sem opnar og lokar honum): loka.
+    let on_bell = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()).map(|p| anchor.contains(p)).unwrap_or(false));
+    if area.response.clicked_elsewhere() && !on_bell {
         close = true;
     }
-    if let Some(p) = open {
+    if let Some((p, folder)) = open {
         app.settings.pings_read = app.settings.pings_read.max(p.created);
         app.show_pings = false;
-        app.open_ping(&p);
+        if folder {
+            app.go_to_ping_folder(ctx, &p);
+        } else {
+            app.open_ping(&p);
+        }
     }
     if close {
         app.show_pings = false;

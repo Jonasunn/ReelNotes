@@ -28,7 +28,7 @@ pub fn state_colour(s: &ReviewState) -> Color32 {
     }
 }
 
-fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, fg: Color32) {
+pub fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, fg: Color32) {
     egui::Frame::default()
         .fill(fill)
         .corner_radius(CornerRadius::same(9))

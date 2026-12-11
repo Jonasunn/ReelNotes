@@ -272,6 +272,11 @@ pub struct RynirApp {
     pub ping_inbox_ok: bool,
     /// ReelNotes á staðarnetinu (finna aðra og pinga beint).
     pub lan: Option<crate::lan::Lan>,
+    /// Hvar myndbönd pinga fundust á þessari tölvu (ping-auðkenni → slóð).
+    pub ping_paths: HashMap<String, Option<PathBuf>>,
+    /// Myndband sem „Fara í möppu“ í bjöllunni merkir í safninu.
+    pub lib_select: Option<PathBuf>,
+    pub lib_select_scroll: bool,
     pub test_ping_sent: bool,
     pub test_ping_reported: bool,
     /// Nýjasta pingið sem búið er að láta vita af í þessari keyrslu.
@@ -422,6 +427,9 @@ impl RynirApp {
             pings_seen: Default::default(),
             ping_inbox_ok: false,
             lan: None,
+            ping_paths: HashMap::new(),
+            lib_select: None,
+            lib_select_scroll: false,
             test_ping_sent: false,
             test_ping_reported: false,
             pings_notified: 0,
@@ -785,6 +793,7 @@ impl RynirApp {
     pub fn open_media(&mut self, path: &Path) {
         self.stop_audio();
         self.open_error = None;
+        self.lib_select = None;
         let Some(tools) = self.tools.clone() else {
             self.open_error = Some(crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að opna myndbönd.", "ffmpeg wasn't found, so videos can't be opened.").into());
             return;
@@ -1282,6 +1291,54 @@ impl RynirApp {
     /// Fjöldi ólesinna pinga.
     pub fn unread_pings(&self) -> usize {
         self.pings.iter().filter(|p| p.created > self.settings.pings_read).count()
+    }
+
+    /// Myndbandið sem pingið á við, á þessari tölvu (leitað einu sinni og munað).
+    pub fn ping_video_path(&mut self, ping: &crate::ping::Ping) -> Option<PathBuf> {
+        if let Some(p) = self.ping_paths.get(&ping.id) {
+            return p.clone();
+        }
+        let root = self.ping_root();
+        let found = ping.video_path(root.as_deref());
+        self.ping_paths.insert(ping.id.clone(), found.clone());
+        found
+    }
+
+    /// Mappan sem myndbandið er í, eins og hún birtist í bjöllunni: miðað við sameiginlegu
+    /// möppuna ef hún er þar („Verk / Auglýsingar“), annars öll slóðin.
+    pub fn ping_folder_label(&self, ping: &crate::ping::Ping, found: Option<&Path>) -> String {
+        let dir = found.and_then(|f| f.parent().map(|d| d.to_path_buf()));
+        if let (Some(d), Some(root)) = (&dir, self.ping_root()) {
+            if let Ok(rel) = d.strip_prefix(&root) {
+                let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+                let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string());
+                return if parts.is_empty() { name } else { format!("{name} / {}", parts.join(" / ")) };
+            }
+        }
+        match dir {
+            Some(d) => d.display().to_string(),
+            // ekki á þessari tölvu: sýna slóðina eins og sendandinn sá hana
+            None => {
+                let v = ping.video.replace('\\', "/");
+                v.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or(v)
+            }
+        }
+    }
+
+    /// Opnar möppu myndbandsins í safninu og velur myndbandið þar.
+    pub fn go_to_ping_folder(&mut self, ctx: &egui::Context, ping: &crate::ping::Ping) {
+        let Some(video) = self.ping_video_path(ping) else {
+            self.say(crate::tf!("Fann ekki myndbandið: {}", "Couldn't find the video: {}", ping.video));
+            return;
+        };
+        let Some(dir) = video.parent().map(|d| d.to_path_buf()) else { return };
+        self.set_tab(MainTab::Review);
+        self.settings.show_library = true;
+        self.lib_filter.clear();
+        self.lib_view = LibView::All;
+        self.navigate(ctx, dir, true);
+        self.lib_select = Some(video);
+        self.lib_select_scroll = true;
     }
 
     /// Opnar myndbandið sem pingið á við, á réttum ramma.
@@ -1867,6 +1924,26 @@ impl eframe::App for RynirApp {
     /// Eftir drátt út úr glugganum fær egui ekki „músinni sleppt“ (stýrikerfið gleypir það),
     /// svo því er bætt við hér; annars héldi Rýnir að enn væri verið að draga.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Prófun: RYNIR_TEST_CLICKS="x,y@rammi;x,y@rammi" smellir á þessa staði (músin færð í
+        // rammanum á undan, ýtt niður í rammanum og sleppt í þeim næsta).
+        if let Ok(spec) = std::env::var("RYNIR_TEST_CLICKS") {
+            let f = self.frame_count + 1;
+            for c in spec.split(';') {
+                let Some((xy, at)) = c.split_once('@') else { continue };
+                let (Some((x, y)), Ok(at)) = (xy.split_once(','), at.trim().parse::<u64>()) else { continue };
+                let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { continue };
+                let pos = egui::Pos2::new(x, y);
+                let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                if f + 1 == at {
+                    raw.events.push(egui::Event::PointerMoved(pos));
+                } else if f == at {
+                    raw.events.push(egui::Event::PointerMoved(pos));
+                    raw.events.push(button(true));
+                } else if f == at + 1 {
+                    raw.events.push(button(false));
+                }
+            }
+        }
         // Prófun: RYNIR_TEST_DROP=<myndband> sleppir myndbandi á tímalínuna (rammar 40–42).
         if std::env::var_os("RYNIR_TEST_DROP").is_some() && (40..=42).contains(&(self.frame_count + 1)) {
             let r = raw.screen_rect.unwrap_or(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 880.0)));

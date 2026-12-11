@@ -639,8 +639,14 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
 
 /// Eitt myndband í listanum – sama útlit og áður: smámynd, nafn, staða og merki.
 fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Option<&PathBuf>, acts: &mut Vec<LibAction>) {
-    let selected = current == Some(&item.path);
+    // Myndband sem ping vísaði á („Fara í möppu“) er merkt og flett að því einu sinni.
+    let pinged = app.lib_select.as_ref() == Some(&item.path);
+    let selected = current == Some(&item.path) || pinged;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click_and_drag());
+    if pinged && app.lib_select_scroll {
+        resp.scroll_to_me(Some(egui::Align::Center));
+        app.lib_select_scroll = false;
+    }
     if ui.is_rect_visible(rect) {
         if !app.thumbs.contains_key(&item.path) {
             if let Some(tl) = &app.tools {
