@@ -72,6 +72,10 @@ fn walk(root: &Path, key_root: Option<&Path>, dir: &Path, depth: usize, me: &str
 /// heimamappan, svo „Nýtt“-merkin haldist þótt flakkað sé á milli mappa.
 pub fn scan_library(root: PathBuf, key_root: Option<PathBuf>, me: String) -> Scan {
     let mut items = Vec::new();
+    // Ekki leitað í öllum drifum tölvunnar í einu.
+    if crate::drives::is_computer(&root) {
+        return Scan { root, items, users: Vec::new() };
+    }
     walk(&root, key_root.as_deref(), &root, 0, &me, &mut items);
     items.sort_by(|a, b| {
         a.folder
@@ -111,6 +115,10 @@ fn hidden_name(name: &str) -> bool {
 }
 
 pub fn list_dir(dir: PathBuf, root: Option<PathBuf>, me: String) -> Listing {
+    // „Þessi tölva“: drifin eru „möppurnar“.
+    if crate::drives::is_computer(&dir) {
+        return Listing { dir, folders: crate::drives::list(), videos: Vec::new(), error: None };
+    }
     let mut folders = Vec::new();
     let mut videos = Vec::new();
     let rd = match std::fs::read_dir(&dir) {
@@ -313,6 +321,9 @@ mod path_tests {
 
 /// Undirmöppur einnar möppu (fyrir möpputréð), í sömu röð og í Explorer.
 pub fn list_subfolders(dir: &Path) -> Vec<FolderEntry> {
+    if crate::drives::is_computer(dir) {
+        return crate::drives::list();
+    }
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<FolderEntry> = rd
         .flatten()

@@ -28,6 +28,10 @@
   myndband opnast mappan þess og myndbandið líka.
 * Slóð frá Windows (`Y:\Verk\…`) virkar líka á Mac og öfugt, ef sami hluti slóðarinnar finnst
   undir heimamöppunni.
+* **Þessi tölva:** efst í möpputrénu og möppuslóðinni er *Þessi tölva* (á Mac *Tölvan*), með
+  öllum drifum tölvunnar eins og í Explorer – staðbundnum diskum og netdrifum (t.d.
+  „kassinn (\\192.168.8.129) (Y:)“). Upp-örin fer þangað frá rót drifs, og það má líka skrifa
+  „Þessi tölva“ í slóðareitinn.
 * Undir slóðareitnum er **möppuslóðin**: smelltu á möppu til að fara þangað. Húsið fer í
   heimamöppuna (þá sem valin var með „Mappa…“ eða í uppsetningu).
 * **Stjarnan** festir möppuna í flýtileiðir (eins og hliðarstikan í Finder).

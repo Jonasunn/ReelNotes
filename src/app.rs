@@ -565,7 +565,7 @@ impl RynirApp {
     /// Opnar möppu í safninu. `remember` setur fyrri möppu í „til baka“-söguna.
     pub fn navigate(&mut self, ctx: &egui::Context, dir: PathBuf, remember: bool) {
         if self.lib_dir.as_ref() == Some(&dir) {
-            self.address = dir.display().to_string();
+            self.address = if crate::drives::is_computer(&dir) { crate::drives::computer_label().to_string() } else { dir.display().to_string() };
             return;
         }
         if remember {
@@ -577,10 +577,13 @@ impl RynirApp {
             }
             self.lib_fwd.clear();
         }
-        self.address = dir.display().to_string();
+        let computer = crate::drives::is_computer(&dir);
+        self.address = if computer { crate::drives::computer_label().to_string() } else { dir.display().to_string() };
         self.address_error = None;
-        self.settings.last_folder = dir.display().to_string();
-        if self.settings.shared_folder.trim().is_empty() {
+        if !computer {
+            self.settings.last_folder = dir.display().to_string();
+        }
+        if self.settings.shared_folder.trim().is_empty() && !computer {
             self.settings.shared_folder = dir.display().to_string();
             self.folder_input = self.settings.shared_folder.clone();
             self.settings.first_run_done = true;
@@ -612,18 +615,35 @@ impl RynirApp {
         }
     }
 
+    /// Upp um möppu. Frá rót drifs er farið í „Þessa tölvu“ (öll drifin), eins og í Explorer.
     pub fn go_up(&mut self, ctx: &egui::Context) {
-        if let Some(parent) = self.lib_dir.as_ref().and_then(|d| d.parent()).map(Path::to_path_buf) {
-            if parent.as_os_str().is_empty() {
-                return;
-            }
+        let Some(cur) = self.lib_dir.clone().or_else(|| self.shared_root()) else { return };
+        if crate::drives::is_computer(&cur) {
+            return;
+        }
+        if crate::drives::is_drive_root(&cur) {
+            self.navigate(ctx, crate::drives::computer(), true);
+            return;
+        }
+        if let Some(parent) = cur.parent().map(Path::to_path_buf).filter(|p| !p.as_os_str().is_empty()) {
             self.navigate(ctx, parent, true);
         }
+    }
+
+    /// Er hægt að fara upp úr opnu möppunni?
+    pub fn can_go_up(&self) -> bool {
+        self.browse_root().map(|d| !crate::drives::is_computer(&d)).unwrap_or(false)
     }
 
     /// Fer á slóð sem var skrifuð eða límd inn. Ef hún vísar á myndband er
     /// mappan þess opnuð og myndbandið líka.
     pub fn go_to_input(&mut self, ctx: &egui::Context, text: &str) {
+        // „Þessi tölva“ / „This PC“ í slóðareitnum: öll drifin
+        let tl = text.trim().to_lowercase();
+        if tl == crate::drives::computer_label().to_lowercase() || tl == "this pc" || tl == "þessi tölva" || tl == "computer" {
+            self.navigate(ctx, crate::drives::computer(), true);
+            return;
+        }
         let home = self.shared_root();
         match crate::library::resolve_path(text, home.as_deref()) {
             Some(p) if p.is_dir() => self.navigate(ctx, p, true),
@@ -1333,7 +1353,7 @@ impl RynirApp {
 
     /// Mappan sem pósthólfin eru í: sameiginlega mappan (eða mappan sem er opin í safninu).
     pub fn ping_root(&self) -> Option<PathBuf> {
-        self.shared_root().or_else(|| self.lib_dir.clone())
+        self.shared_root().or_else(|| self.lib_dir.clone().filter(|d| !crate::drives::is_computer(d)))
     }
 
     /// Fjöldi ólesinna pinga.
@@ -2276,7 +2296,7 @@ impl eframe::App for RynirApp {
             }
             let root = self.settings.shared_folder.trim();
             ed.shared_root = (!root.is_empty()).then(|| PathBuf::from(root));
-            ed.default_dir = self.lib_dir.clone();
+            ed.default_dir = self.lib_dir.clone().filter(|d| !crate::drives::is_computer(d));
             // „Vista“ eða „Ekki vista“ valið í lokaspurningunni: loka núna.
             if ed.close_ok && !ed.close_sent {
                 ed.close_sent = true;

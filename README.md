@@ -20,7 +20,8 @@ Interface in **English** and **Icelandic**.
 
 **Review**
 - Library that works like Explorer/Finder: folder tree, address bar, back/forward, pinned folders,
-  search, paste a path from Explorer/Finder.
+  search, paste a path from Explorer/Finder. The tree starts at *This PC* with every drive,
+  local and network, so you can go all the way up and across drives.
 - Frame-accurate player: play, step frame by frame, loop / ping-pong / once, timecode, zoom.
 - Draw on frames: brush, arrow, circle, rectangle, line, text, laser pointer, eraser; colours and
   line widths; undo/redo.

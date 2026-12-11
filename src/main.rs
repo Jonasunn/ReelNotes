@@ -5,6 +5,7 @@ mod audio;
 mod browser;
 mod compress;
 mod compress_ui;
+mod drives;
 mod cutline;
 #[allow(dead_code)]
 mod edit;

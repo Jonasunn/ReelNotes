@@ -137,8 +137,37 @@ fn draw_folder(p: &egui::Painter, r: Rect) {
     );
 }
 
+/// Tákn fyrir drif (diskur, eða netdrif með „tengli“ undir) og fyrir „Þessa tölvu“ (skjár).
+fn draw_place(p: &egui::Painter, r: Rect, path: &Path) -> bool {
+    if crate::drives::is_computer(path) {
+        let screen = Rect::from_min_max(r.min, Pos2::new(r.right(), r.bottom() - r.height() * 0.28));
+        p.rect_filled(screen, CornerRadius::same(2), Color32::from_rgb(0x5A, 0xA9, 0xE6));
+        p.rect_filled(screen.shrink(1.5), CornerRadius::same(1), Color32::from_rgb(0x1E, 0x4F, 0x7A));
+        let foot = Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - r.height() * 0.12), Vec2::new(r.width() * 0.5, r.height() * 0.12));
+        p.rect_filled(foot, CornerRadius::same(1), Color32::from_gray(170));
+        return true;
+    }
+    let Some(label) = crate::drives::label_for(path) else { return false };
+    let network = crate::drives::is_network_label(&label);
+    let body = Rect::from_min_max(Pos2::new(r.left(), r.top() + r.height() * 0.25), Pos2::new(r.right(), r.bottom() - if network { r.height() * 0.22 } else { 0.0 }));
+    p.rect_filled(body, CornerRadius::same(2), Color32::from_gray(185));
+    p.rect_filled(Rect::from_min_size(Pos2::new(body.left() + 2.0, body.center().y - 1.0), Vec2::new(body.width() - 4.0, 2.0)), CornerRadius::ZERO, Color32::from_gray(110));
+    let led = if label.contains(crate::i18n::t("ótengt", "disconnected")) { OPEN_RED } else { DONE };
+    p.circle_filled(Pos2::new(body.right() - 3.0, body.bottom() - 3.0), 1.5, led);
+    if network {
+        let y = r.bottom() - 1.0;
+        p.line_segment([Pos2::new(body.center().x, body.bottom()), Pos2::new(body.center().x, y)], Line::new(1.2_f32, Color32::from_gray(170)));
+        p.line_segment([Pos2::new(r.left() + 2.0, y), Pos2::new(r.right() - 2.0, y)], Line::new(1.2_f32, Color32::from_gray(170)));
+    }
+    true
+}
+
 /// Nafn möppu í möppuslóðinni („Y:“ fyrir drifið sjálft).
 pub fn crumb_label(p: &Path) -> String {
+    // „Þessi tölva“ og drif („Local Disk (C:)“, „kassinn (\\192.168.8.129) (Y:)“)
+    if let Some(l) = crate::drives::label_for(p) {
+        return l;
+    }
     match p.file_name() {
         Some(n) => n.to_string_lossy().to_string(),
         None => {
@@ -185,7 +214,12 @@ enum LibAction {
 pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut acts: Vec<LibAction> = Vec::new();
     let cur_dir = app.browse_root();
-    let cur_str = cur_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
+    let at_computer = cur_dir.as_deref().map(crate::drives::is_computer).unwrap_or(false);
+    let cur_str = match &cur_dir {
+        Some(_) if at_computer => crate::drives::computer_label().to_string(),
+        Some(d) => d.display().to_string(),
+        None => String::new(),
+    };
     let pinned_now = !cur_str.is_empty() && app.settings.pinned_folders.iter().any(|p| p == &cur_str);
 
     ui.add_space(6.0);
@@ -210,7 +244,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             {
                 acts.push(LibAction::PickFolder);
             }
-            if let Some(d) = &cur_dir {
+            if let Some(d) = cur_dir.as_ref().filter(|_| !at_computer) {
                 let tip = tf!("Opna möppuna í {}", "Open the folder in {}", file_manager());
                 if icon_button(ui, Icon::External, true, &tip) {
                     acts.push(LibAction::Reveal(d.clone()));
@@ -228,11 +262,8 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         if icon_button(ui, Icon::Forward, !app.lib_fwd.is_empty(), t("Áfram  (Alt+→)", "Forward  (Alt+→)")) {
             acts.push(LibAction::Forward);
         }
-        let can_up = cur_dir
-            .as_ref()
-            .and_then(|d| d.parent())
-            .map(|p| !p.as_os_str().is_empty())
-            .unwrap_or(false);
+        // Upp: frá rót drifs í „Þessa tölvu“ (öll drifin).
+        let can_up = app.can_go_up();
         if icon_button(ui, Icon::Up, can_up, t("Upp um möppu  (Alt+↑)", "Up one folder  (Alt+↑)")) {
             acts.push(LibAction::Up);
         }
@@ -274,7 +305,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         } else {
             t("Bæta möppunni í flýtileiðir", "Add this folder to favourites")
         };
-        if icon_button(ui, Icon::Pin(pinned_now), cur_dir.is_some(), tip) {
+        if icon_button(ui, Icon::Pin(pinned_now), cur_dir.is_some() && !at_computer, tip) {
             acts.push(LibAction::TogglePin(cur_str.clone()));
         }
     });
@@ -284,11 +315,19 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 
     // Möppuslóð: smelltu á möppu til að fara þangað.
     if let Some(dir) = &cur_dir {
-        let mut chain: Vec<PathBuf> = dir
-            .ancestors()
-            .map(Path::to_path_buf)
-            .filter(|a| !a.as_os_str().is_empty())
-            .collect();
+        // Slóðin byrjar alltaf á „Þessi tölva“ (eins og í Explorer).
+        let mut chain: Vec<PathBuf> = if at_computer {
+            vec![]
+        } else {
+            let drive = crate::drives::drive_of(dir);
+            dir.ancestors()
+                .map(Path::to_path_buf)
+                .filter(|a| !a.as_os_str().is_empty())
+                // á Mac: /Volumes/Gogn er drif, ekki sýna „/“ og „Volumes“ fyrir ofan það
+                .filter(|a| drive.as_ref().map(|d| a.starts_with(d)).unwrap_or(true))
+                .collect()
+        };
+        chain.push(crate::drives::computer());
         chain.reverse();
         let home = app.shared_root();
         let home_idx = home.as_ref().and_then(|h| chain.iter().position(|c| c == h));
@@ -308,7 +347,8 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             if split > 0 {
                 ui.menu_button(RichText::new("…").color(TEXT_DIM), |ui| {
                     for c in chain[..split].iter().rev() {
-                        if ui.button(c.display().to_string()).clicked() {
+                        let label = if crate::drives::is_computer(c) { crate::drives::computer_label().to_string() } else { c.display().to_string() };
+                        if ui.button(label).clicked() {
                             acts.push(LibAction::Navigate(c.clone()));
                             ui.close_menu();
                         }
@@ -518,6 +558,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.set_tab(MainTab::Edit);
                 app.add_to_editor(vec![p]);
             }
+            LibAction::Reveal(p) if crate::drives::is_computer(&p) => {}
             LibAction::Reveal(p) => crate::media::reveal_in_system(&p),
             LibAction::Delete(p) => app.delete_confirm = Some(p),
             LibAction::Copy(s) => {
@@ -564,11 +605,16 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
         if resp.hovered() {
             painter.rect_filled(rect, CornerRadius::same(6), PANEL_2);
         }
-        draw_folder(painter, Rect::from_min_size(rect.min + Vec2::new(12.0, 10.0), Vec2::new(24.0, 18.0)));
+        let icon = Rect::from_min_size(rect.min + Vec2::new(12.0, 10.0), Vec2::new(24.0, 18.0));
+        if !draw_place(painter, icon, &f.path) {
+            draw_folder(painter, icon);
+        }
         let inside: Vec<&LibItem> = app.library.iter().filter(|i| i.path.starts_with(&f.path)).collect();
         let open: usize = inside.iter().map(|i| i.open_notes()).sum();
         let for_me: usize = inside.iter().map(|i| i.summary.for_me).sum();
-        let known = app.lib_rx.is_none() || !inside.is_empty();
+        // Í „Þessari tölvu“ er ekki leitað að myndböndum í öllum drifum: enginn fjöldi sýndur.
+        let at_computer = app.browse_root().map(|d| crate::drives::is_computer(&d)).unwrap_or(false);
+        let known = !at_computer && (app.lib_rx.is_none() || !inside.is_empty());
         let tx = rect.left() + 48.0;
         let galley = painter.layout(
             f.name.clone(),
@@ -876,6 +922,10 @@ fn tree_root(cur: &Path) -> PathBuf {
             return r;
         }
     }
+    // Tréð byrjar í „Þessari tölvu“, svo öll drifin sjáist og hægt sé að fara alla leið niður.
+    if crate::drives::is_computer(cur) || crate::drives::drive_of(cur).is_some() {
+        return crate::drives::computer();
+    }
     let top = cur
         .ancestors()
         .filter(|a| !a.as_os_str().is_empty())
@@ -909,11 +959,16 @@ fn tree_ui(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, acts: &mu
     let scroll_id = egui::Id::new("tree_scroll_pending");
     let just_synced = synced.as_ref() != Some(&cur);
     if just_synced {
-        for a in cur.ancestors() {
-            if !a.starts_with(&root) {
-                break;
+        // Opna greinarnar frá rótinni (eða drifinu, þegar tréð byrjar í „Þessari tölvu“)
+        // niður að opnu möppunni.
+        let base = if crate::drives::is_computer(&root) { crate::drives::drive_of(&cur) } else { Some(root.clone()) };
+        if let Some(base) = base {
+            for a in cur.ancestors() {
+                if !a.starts_with(&base) {
+                    break;
+                }
+                app.tree_open.insert(a.to_path_buf());
             }
-            app.tree_open.insert(a.to_path_buf());
         }
         ui.data_mut(|d| d.insert_temp(sync_id, cur.clone()));
         // Skruna þegar lína opnu möppunnar er komin (möppurnar hlaðast í bakgrunni).
@@ -987,7 +1042,10 @@ fn tree_ui(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, acts: &mu
                                 };
                                 painter.add(egui::Shape::convex_polygon(tri, col, Line::NONE));
                             }
-                            draw_folder(&painter, Rect::from_min_size(Pos2::new(x + 12.0, cy - 6.0), Vec2::new(15.0, 12.0)));
+                            let icon = Rect::from_min_size(Pos2::new(x + 12.0, cy - 6.0), Vec2::new(15.0, 12.0));
+                            if !draw_place(&painter, icon, &r.path) {
+                                draw_folder(&painter, icon);
+                            }
                             painter.text(
                                 Pos2::new(x + 32.0, cy),
                                 Align2::LEFT_CENTER,
