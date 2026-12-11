@@ -200,18 +200,21 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
     let mut submit = false;
     let mut cancel_reply = false;
     let filter = app.note_filter;
+    // Fólk sem hægt er að pinga: þeir sem eru með ReelNotes opið á netinu (fyrst) og þeir
+    // sem hafa skrifað athugasemdir.
+    let online = app.online_users();
     let candidates: Vec<String> = app
-        .known_users
-        .iter()
-        .chain(users.iter())
+        .ping_candidates()
+        .into_iter()
+        .chain(users.iter().cloned())
         .filter(|u| !same_user(u, &me))
-        .cloned()
         .fold(Vec::new(), |mut v, u| {
             if !v.iter().any(|x: &String| same_user(x, &u)) {
                 v.push(u);
             }
             v
         });
+    let label_for = |u: &str| if online.iter().any(|o| same_user(o, u)) { format!("• {u}") } else { u.to_string() };
     let draft = &mut app.note_draft;
     let on_frame = &mut app.note_on_frame;
     let note_to = &mut app.note_to;
@@ -258,7 +261,9 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                         .width(110.0)
                         .show_ui(ui, |ui| {
                             for c in left {
-                                if ui.selectable_label(false, c.as_str()).clicked() {
+                                let lbl = label_for(c);
+                                let txt = if lbl.starts_with('•') { RichText::new(lbl).color(DONE) } else { RichText::new(lbl) };
+                                if ui.selectable_label(false, txt).on_hover_text(if online.iter().any(|o| same_user(o, c)) { t("Með ReelNotes opið á netinu núna", "Has ReelNotes open on the network now") } else { t("Fær pingið næst þegar ReelNotes er opnað", "Gets the ping next time they open ReelNotes") }).clicked() {
                                     note_to.push(c.clone());
                                 }
                             }
@@ -278,7 +283,8 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(t("Pinga:", "Ping:")).small().color(TEXT_DIM));
                         for h in hits {
-                            let b = egui::Button::new(RichText::new(format!("@{h}")).color(Color32::WHITE)).fill(ACCENT.linear_multiply(0.8));
+                            let dot = if online.iter().any(|o| same_user(o, &h)) { "• " } else { "" };
+                            let b = egui::Button::new(RichText::new(format!("{dot}@{h}")).color(Color32::WHITE)).fill(ACCENT.linear_multiply(0.8));
                             if ui.add(b).clicked() {
                                 if let Some(at) = draft.rfind('@') {
                                     draft.truncate(at);

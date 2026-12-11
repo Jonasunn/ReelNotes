@@ -67,7 +67,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
             // Save is always in sight; it says when there are unsaved changes.
             let (label, tip) = match (&app.project_path, app.dirty) {
                 (None, _) => ("Save…".to_string(), "Save this edit as a project file, e.g. on the shared server (Ctrl+S)".to_string()),
-                (Some(p), true) => ("Save ●".to_string(), format!("Save changes to {} (Ctrl+S)", p.display())),
+                (Some(p), true) => ("Save •".to_string(), format!("Save changes to {} (Ctrl+S)", p.display())),
                 (Some(p), false) => ("Saved ✔".to_string(), format!("Everything is saved in {}", p.display())),
             };
             let b = if app.dirty { egui::Button::new(RichText::new(label).color(theme::ON_ACCENT)).fill(theme::ACCENT) } else { egui::Button::new(label) };

@@ -88,8 +88,15 @@ breytast ekki.
    til hægri. Í bjöllunni er listi yfir öll ping; smelltu á eitt til að opna myndbandið á
    réttum ramma. Þetta virkar sama hvaða möppu viðtakandinn er að skoða, og ping sem berast
    meðan forritið er lokað birtast næst þegar það er opnað.
-   Pingin eru geymd í `_ReelNotes\_pings` í sameiginlegu möppunni, svo allir þurfa að hafa
-   valið sömu sameiginlegu möppu.
+   **Á staðarnetinu:** ReelNotes finnur sjálft aðra á sama neti sem eru með ReelNotes opið
+   (grænn punktur • við nafnið í „Til:“ og í bjöllunni). Ping til þeirra fer beint á tölvuna
+   þeirra og birtist strax; þú færð staðfestingu („Pingað: Jón ✔“). Þannig má pinga hvern sem
+   er með ReelNotes opið, líka þá sem hafa aldrei skrifað athugasemd.
+   Ping eru líka sett í `_ReelNotes\_pings` í sameiginlegu möppunni, svo þeir sem eru ekki með
+   ReelNotes opið fá þau næst þegar þeir opna það (allir þurfa þá sömu sameiginlegu möppu).
+   *Eldveggur:* í fyrsta skipti sem ReelNotes er opnað spyr Windows hvort það megi nota netið
+   – veldu **Einkanet (Private)**. Ef ReelNotes er sett upp fyrir alla notendur (sem
+   stjórnandi) gerir uppsetningin þetta sjálf. ReelNotes notar UDP-port 47811 á staðarnetinu.
 2. Klipparinn lagar og hakar við **Lokið** við hverja athugasemd.
 3. Þegar allt er lagað stendur „Allt lagað – tilbúið til samþykktar“ og sá sem ber ábyrgð
    smellir á **Samþykkt**. Allir sjá græna merkið strax.

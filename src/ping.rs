@@ -55,13 +55,13 @@ fn inbox_file(root: &Path, user: &str) -> PathBuf {
     inbox_dir(root).join(format!("{}.jsonl", sanitize(user).to_lowercase()))
 }
 
-/// Setur ping í pósthólf hvers viðtakanda (nema mitt eigið).
-pub fn send(root: &Path, from: &str, to: &[String], video: &Path, frame: Option<i64>, text: &str) -> Result<usize, String> {
-    let rel = video.strip_prefix(root).ok().map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"));
-    std::fs::create_dir_all(inbox_dir(root)).map_err(|e| e.to_string())?;
-    let mut n = 0;
-    for t in to.iter().filter(|t| !same_user(t, from)) {
-        let p = Ping {
+/// Eitt ping á hvern viðtakanda (nema mig). Sömu ping fara bæði beint á staðarnetinu og í
+/// pósthólfin, með sama auðkenni, svo viðtakandinn sjái hvert þeirra bara einu sinni.
+pub fn make(root: Option<&Path>, from: &str, to: &[String], video: &Path, frame: Option<i64>, text: &str) -> Vec<Ping> {
+    let rel = root.and_then(|r| video.strip_prefix(r).ok()).map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/"));
+    to.iter()
+        .filter(|t| !same_user(t, from))
+        .map(|t| Ping {
             id: crate::review::new_id(from),
             from: from.to_string(),
             to: t.clone(),
@@ -70,14 +70,52 @@ pub fn send(root: &Path, from: &str, to: &[String], video: &Path, frame: Option<
             frame,
             text: text.chars().take(500).collect(),
             created: crate::review::now_secs(),
-        };
-        let line = serde_json::to_string(&p).map_err(|e| e.to_string())? + "\n";
+        })
+        .collect()
+}
+
+/// Setur pingin í pósthólf viðtakendanna á sameiginlega drifinu.
+pub fn write_inbox(root: &Path, pings: &[Ping]) -> Result<usize, String> {
+    std::fs::create_dir_all(inbox_dir(root)).map_err(|e| e.to_string())?;
+    for p in pings {
+        let line = serde_json::to_string(p).map_err(|e| e.to_string())? + "\n";
         // Ein lína í einu með „append“: margir geta bætt við samtímis.
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(inbox_file(root, t)).map_err(|e| e.to_string())?;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(inbox_file(root, &p.to)).map_err(|e| e.to_string())?;
         f.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
-        n += 1;
     }
-    Ok(n)
+    Ok(pings.len())
+}
+
+/// Setur ping í pósthólf hvers viðtakanda (nema mitt eigið).
+pub fn send(root: &Path, from: &str, to: &[String], video: &Path, frame: Option<i64>, text: &str) -> Result<usize, String> {
+    write_inbox(root, &make(Some(root), from, to, video, frame, text))
+}
+
+/// Ping sem bárust beint á staðarnetinu eru líka geymd á tölvunni, svo þau sjáist í bjöllunni
+/// eftir að forritið er opnað aftur.
+fn received_file() -> PathBuf {
+    crate::settings::settings_path().with_file_name("ping-mottekin.jsonl")
+}
+
+pub fn load_received() -> Vec<Ping> {
+    let Ok(s) = std::fs::read_to_string(received_file()) else { return vec![] };
+    let mut v: Vec<Ping> = s.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    // bara síðustu 200
+    let n = v.len();
+    if n > 200 {
+        v.drain(..n - 200);
+    }
+    v
+}
+
+pub fn store_received(p: &Ping) {
+    let f = received_file();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let (Ok(line), Ok(mut file)) = (serde_json::to_string(p), std::fs::OpenOptions::new().create(true).append(true).open(&f)) {
+        let _ = file.write_all((line + "\n").as_bytes());
+    }
 }
 
 /// Pingin mín, nýjust síðast. Ólæsilegar línur (t.d. hálfskrifaðar) eru hunsaðar.

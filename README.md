@@ -24,8 +24,12 @@ Interface in **English** and **Icelandic**.
   line widths; undo/redo.
 - Notes on frames, addressed to people (`@name`), marked done, and an **Approve** button.
 - **Pings:** type `@name` in a note (or pick people under *To:*) and they get a Windows/macOS
-  notification and a count on the 🔔 bell, wherever they are in the library. Pings are kept in
-  `_ReelNotes/_pings` in the shared folder, so they also arrive while the program is closed.
+  notification and a count on the 🔔 bell, wherever they are in the library. ReelNotes finds
+  everyone on the same local network who has it open (UDP port 47811, no server) and delivers
+  the ping straight to their computer with a receipt. Pings are also kept in
+  `_ReelNotes/_pings` in the shared folder, so they arrive later for people who had it closed.
+  Windows asks once to allow ReelNotes on the network (choose *Private networks*); an
+  all-users install adds the firewall rule itself.
 - Shared notes: one JSON file per video in a `_ReelNotes` folder beside it (notes from older
   versions in `_athugasemdir` are picked up automatically). Safe when many
   people save at once (short file lock, merge, retry), and picks up others' changes every 3 s.
@@ -151,6 +155,10 @@ This program will not transfer any information to other networked systems unless
 requested by the user or the person installing or operating it. ReelNotes only reads and writes
 video and note files in the folders you choose (for example a shared network drive). The
 "Buy the author a coffee" button opens a web page in your browser only when you click it.
+
+On the **local network** ReelNotes announces itself (your ReelNotes name) every few seconds
+so colleagues can ping you, and sends pings directly to their computers. Nothing leaves the
+local network for this.
 
 Things that use the internet, and only when you ask for them:
 

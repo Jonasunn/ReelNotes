@@ -506,6 +506,25 @@ fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
                         }
                     });
                 });
+                // Hverjir eru með ReelNotes opið á staðarnetinu núna.
+                let online = app.online_users();
+                if app.lan.is_some() {
+                    let txt = if online.is_empty() {
+                        t("Enginn annar með ReelNotes opið á netinu núna.", "Nobody else has ReelNotes open on the network right now.").to_string()
+                    } else {
+                        crate::tf!("• Á netinu núna: {}", "• On the network now: {}", online.join(", "))
+                    };
+                    ui.label(RichText::new(txt).small().color(if online.is_empty() { TEXT_DIM } else { DONE }));
+                } else {
+                    ui.label(
+                        RichText::new(t(
+                            "Staðarnetið er ekki tiltækt (eldveggur?). Ping fara bara um sameiginlegu möppuna.",
+                            "The local network isn't available (firewall?). Pings only go through the shared folder.",
+                        ))
+                        .small()
+                        .color(OPEN_RED),
+                    );
+                }
                 ui.separator();
                 if app.pings.is_empty() {
                     ui.label(

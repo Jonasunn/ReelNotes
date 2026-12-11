@@ -10,6 +10,7 @@ mod cutline;
 mod edit;
 mod edit_fx;
 mod i18n;
+mod lan;
 mod export;
 mod library;
 mod media;

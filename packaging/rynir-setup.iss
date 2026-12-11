@@ -60,7 +60,15 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\ReelNotes.exe"; IconFilename
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ReelNotes.exe"; IconFilename: "{app}\rynir.ico"; Tasks: desktopicon
 
 [Run]
+; Pings on the local network (UDP port 47811). When installed for all users (as administrator)
+; the firewall rule is added here, so nobody gets a firewall question. Otherwise Windows asks
+; once, the first time ReelNotes starts: allow it on private networks.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ReelNotes pings"""; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""ReelNotes pings"" dir=in action=allow program=""{app}\ReelNotes.exe"" protocol=UDP localport=47811 profile=private,domain enable=yes"; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{app}\ReelNotes.exe"; Description: "Open ReelNotes"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ReelNotes pings"""; Flags: runhidden; Check: IsAdminInstallMode; RunOnceId: "DelFirewallRule"
 
 [UninstallDelete]
 Type: files; Name: "{app}\sameiginleg-mappa.txt"
