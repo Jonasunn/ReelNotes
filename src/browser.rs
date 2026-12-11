@@ -862,6 +862,13 @@ struct TreeRow {
 
 /// Efsta mappa trésins fyrir slóð: drifið/netdrifið sem hún er á.
 fn tree_root(cur: &Path) -> PathBuf {
+    // Skjámyndir fyrir lýsinguna: RYNIR_DEMO_TREE_ROOT=<mappa> lætur tréð byrja þar (eins og
+    // netdrif), svo aðrar möppur tölvunnar sjáist ekki.
+    if let Some(r) = std::env::var_os("RYNIR_DEMO_TREE_ROOT").map(PathBuf::from) {
+        if cur.starts_with(&r) {
+            return r;
+        }
+    }
     let top = cur
         .ancestors()
         .filter(|a| !a.as_os_str().is_empty())

@@ -10,9 +10,11 @@ transitions, filters and export, saved as project files on the shared drive.
 
 Interface in **English** and **Icelandic**.
 
-![Reviewing a video: drawings and notes on a frame](docs/screenshots/review.png)
+![Reviewing a video: drawings and notes on a frame, the shared folder in the library](docs/screenshots/review.png)
 
-![The Edit tab: clips on a timeline, ready to render](docs/screenshots/edit.png)
+![The Edit tab: a timeline with automatic captions made from what is said in the interview](docs/screenshots/edit.png)
+
+![Pings: the bell shows who pinged you, in which folder, with Open video and Go to folder](docs/screenshots/pings.png)
 
 ## Features
 
