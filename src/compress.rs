@@ -443,7 +443,9 @@ fn build_args(
             (_, Some(k)) | (Rate::Bitrate(k), None) => {
                 a.extend(["-b:v".into(), format!("{k}k")]);
                 if let Some((n, log)) = pass {
-                    a.extend(["-pass".into(), n.to_string(), "-passlogfile".into(), log.display().to_string()]);
+                    // Bara fyrir myndina (`:v`): nýrri ffmpeg (8+) lætur annars hljóðið (aac) líka
+                    // leita að skrá úr fyrri umferð, sem er ekki til, og þjöppunin stöðvast.
+                    a.extend(["-pass:v".into(), n.to_string(), "-passlogfile:v".into(), log.display().to_string()]);
                 }
             }
             (Rate::Quality(rf), None) => a.extend(["-crf".into(), format!("{rf}")]),

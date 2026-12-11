@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"

@@ -692,7 +692,9 @@ pub const READY_ORANGE: Color32 = Color32::from_rgb(0xF5, 0xA6, 0x23);
 /// `--compress <forstilling> --open <myndband> (--out <skrá> | --overwrite)` án glugga.
 pub fn headless(preset: &str, video: &Path, out: Option<PathBuf>, overwrite: bool) -> Result<String, String> {
     let s = crate::settings::Settings::load();
-    let tools = crate::media::Tools::find(&s.ffmpeg_dir).ok_or("ffmpeg fannst ekki")?;
+    // Prófun: RYNIR_TEST_FFMPEG_DIR=<mappa> notar ffmpeg úr þessari möppu.
+    let ff_dir = std::env::var("RYNIR_TEST_FFMPEG_DIR").ok().filter(|d| !d.is_empty()).unwrap_or(s.ffmpeg_dir.clone());
+    let tools = crate::media::Tools::find(&ff_dir).ok_or("ffmpeg fannst ekki")?;
     let p = compress::find_preset(preset).ok_or_else(|| tf!("Óþekkt forstilling: {preset}", "Unknown preset: {preset}"))?;
     let target = match (out, overwrite) {
         (_, true) => Target::Overwrite,
