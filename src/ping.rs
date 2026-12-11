@@ -108,6 +108,26 @@ pub fn load_received() -> Vec<Ping> {
     v
 }
 
+/// Úthólf: ping sem hafa ekki náð til viðtakanda (hann er ekki með ReelNotes opið). Geymt á
+/// tölvunni svo það lifi af að forritinu sé lokað.
+fn outbox_file() -> PathBuf {
+    crate::settings::settings_path().with_file_name("ping-outbox.json")
+}
+
+pub fn load_outbox() -> Vec<Ping> {
+    std::fs::read_to_string(outbox_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn save_outbox(v: &[Ping]) {
+    let f = outbox_file();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Ok(s) = serde_json::to_string(v) {
+        let _ = std::fs::write(f, s);
+    }
+}
+
 pub fn store_received(p: &Ping) {
     let f = received_file();
     if let Some(d) = f.parent() {
@@ -149,6 +169,32 @@ pub fn mentions(text: &str, users: &[String]) -> Vec<String> {
                 }
             }
             from = end;
+        }
+    }
+    out
+}
+
+/// Nöfn skrifuð með @ sem eru ekki á neinum lista (t.d. einhver sem hefur aldrei verið með
+/// ReelNotes opið): eitt orð á eftir @, við upphaf orðs. Nöfn sem `mentions` fann þegar eru
+/// ekki tekin aftur.
+pub fn loose_mentions(text: &str, already: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let chars: Vec<char> = text.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if *c != '@' || (i > 0 && !chars[i - 1].is_whitespace() && !"([{\"'„“".contains(chars[i - 1])) {
+            continue;
+        }
+        let word: String = chars[i + 1..].iter().take_while(|c| c.is_alphanumeric() || **c == '-' || **c == '_' || **c == '.').collect();
+        let word = word.trim_end_matches(['.', '-', '_']).to_string();
+        if word.chars().count() < 2 {
+            continue;
+        }
+        let taken = already.iter().chain(out.iter()).any(|a| {
+            let first = a.split_whitespace().next().unwrap_or("");
+            same_user(first, &word) || same_user(a, &word)
+        });
+        if !taken {
+            out.push(word);
         }
     }
     out
@@ -290,6 +336,11 @@ mod tests {
         assert_eq!(m, vec!["Anna María".to_string(), "Jón".to_string()]);
         assert!(mentions("netfang anna@firma.is", &users).is_empty());
         assert_eq!(typing_mention("Laga þetta @jó"), Some("jó"));
+        // nöfn sem eru ekki á listanum
+        let found = mentions("@Anna María og @Gunnar, sjáið þetta. Póstur: x@y.is", &users);
+        assert_eq!(found, vec!["Anna María".to_string()]);
+        assert_eq!(loose_mentions("@Anna María og @Gunnar, sjáið þetta. Póstur: x@y.is", &found), vec!["Gunnar".to_string()]);
+        assert!(loose_mentions("@ og @a", &[]).is_empty());
         assert_eq!(typing_mention("netfang anna@fi"), None);
     }
 

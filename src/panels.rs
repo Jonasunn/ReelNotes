@@ -255,20 +255,33 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                     .iter()
                     .filter(|c| !note_to.iter().any(|t| same_user(t, c)))
                     .collect();
-                if !left.is_empty() {
-                    egui::ComboBox::from_id_salt("note_to")
-                        .selected_text(t("+ Bæta við", "+ Add"))
-                        .width(110.0)
-                        .show_ui(ui, |ui| {
-                            for c in left {
-                                let lbl = label_for(c);
-                                let txt = if lbl.starts_with('•') { RichText::new(lbl).color(DONE) } else { RichText::new(lbl) };
-                                if ui.selectable_label(false, txt).on_hover_text(if online.iter().any(|o| same_user(o, c)) { t("Með ReelNotes opið á netinu núna", "Has ReelNotes open on the network now") } else { t("Fær pingið næst þegar ReelNotes er opnað", "Gets the ping next time they open ReelNotes") }).clicked() {
-                                    note_to.push(c.clone());
-                                }
+                egui::ComboBox::from_id_salt("note_to")
+                    .selected_text(t("+ Bæta við", "+ Add"))
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        for c in left {
+                            let lbl = label_for(c);
+                            let txt = if lbl.starts_with('•') { RichText::new(lbl).color(DONE) } else { RichText::new(lbl) };
+                            if ui.selectable_label(false, txt).on_hover_text(if online.iter().any(|o| same_user(o, c)) { t("Með ReelNotes opið á netinu núna", "Has ReelNotes open on the network now") } else { t("Ekki með ReelNotes opið – fær pingið um leið og það er opnað", "Doesn't have ReelNotes open – gets the ping as soon as they open it") }).clicked() {
+                                note_to.push(c.clone());
                             }
-                        });
-                }
+                        }
+                        // Nafn sem er ekki á listanum (t.d. einhver sem hefur aldrei verið á netinu)
+                        ui.separator();
+                        let id = egui::Id::new("note_to_new_name");
+                        let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+                        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text(t("Annað nafn…", "Other name…")).desired_width(150.0));
+                        let add = (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) || ui.add_enabled(!name.trim().is_empty(), egui::Button::new(t("Bæta við", "Add"))).clicked();
+                        if add && !name.trim().is_empty() {
+                            let n = name.trim().to_string();
+                            if !note_to.iter().any(|x| same_user(x, &n)) {
+                                note_to.push(n);
+                            }
+                            name.clear();
+                            ui.close_menu();
+                        }
+                        ui.data_mut(|d| d.insert_temp(id, name));
+                    });
             });
             let resp = ui.add(
                 egui::TextEdit::multiline(draft)

@@ -84,6 +84,11 @@ pub struct Settings {
     /// Leita að nýrri útgáfu á GitHub þegar ReelNotes ræsist (sjálfgefið af: ekkert er sent
     /// á netið nema notandinn biðji um það).
     pub auto_update_check: bool,
+    /// Tilkynningar sem notandinn eyddi úr bjöllunni (auðkenni pinga).
+    pub pings_dismissed: Vec<String>,
+    /// Fólk sem hefur sést á netinu eða skipst á pingum við mig: hægt að pinga það síðar,
+    /// líka þegar það er ekki með ReelNotes opið.
+    pub known_people: Vec<String>,
 }
 
 pub const NOTE_FONT_MIN: f32 = 8.0;
@@ -125,6 +130,8 @@ impl Default for Settings {
             compress_preset: crate::compress::PULS.to_string(),
             pings_read: 0,
             auto_update_check: false,
+            pings_dismissed: Vec::new(),
+            known_people: Vec::new(),
         }
     }
 }

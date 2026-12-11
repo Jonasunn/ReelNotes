@@ -28,8 +28,11 @@ Interface in **English** and **Icelandic**.
 - **Pings:** type `@name` in a note (or pick people under *To:*) and they get a Windows/macOS
   notification and a count on the 🔔 bell, wherever they are in the library. ReelNotes finds
   everyone on the same local network who has it open (UDP port 47811, no server) and delivers
-  the ping straight to their computer with a receipt. Pings are also kept in
-  `_ReelNotes/_pings` in the shared folder, so they arrive later for people who had it closed.
+  the ping straight to their computer with a receipt. People who don't have ReelNotes open can
+  still be pinged (pick them under *To:*, add another name, or type `@name`): the ping waits
+  and is delivered the moment they open ReelNotes. Pings are also kept in `_ReelNotes/_pings`
+  in the shared folder, so they arrive even if the sender's computer is off. Notifications can
+  be removed from the bell one by one (×) or all at once.
   Windows asks once to allow ReelNotes on the network (choose *Private networks*); an
   all-users install adds the firewall rule itself.
 - Shared notes: one JSON file per video in a `_ReelNotes` folder beside it (notes from older

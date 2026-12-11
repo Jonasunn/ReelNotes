@@ -144,7 +144,8 @@ fn ui_delete_confirm(app: &mut RynirApp, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             let label = if permanent { t("Eyða varanlega", "Delete permanently") } else { t("Eyða", "Delete") };
             let b = egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(Color32::from_rgb(0xC6, 0x3B, 0x34));
-            if ui.add(b).clicked() {
+            // Enter staðfestir (eins og í Explorer): Delete og svo Enter
+            if ui.add(b).on_hover_text("Enter").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 choice = Some(true);
             }
             if ui.button(t("Hætta við", "Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -542,6 +543,11 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
     let mut open = None;
     let mut close = false;
+    let mut dismiss: Option<String> = None;
+    let mut dismiss_all = false;
+    // Listinn lagar stærð sína í næsta ramma þegar efnið breytist: teikna reglulega á meðan
+    // hann er opinn, svo hann skerist aldrei.
+    ctx.request_repaint_after(std::time::Duration::from_millis(250));
     let area = egui::Area::new(egui::Id::new("pings_popup"))
         .order(egui::Order::Foreground)
         .fixed_pos(Pos2::new(anchor.right() - 380.0, anchor.bottom() + 4.0))
@@ -553,6 +559,9 @@ fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("✖").clicked() {
                             close = true;
+                        }
+                        if !app.pings.is_empty() && ui.small_button(t("🗑 Eyða öllum", "🗑 Delete all")).on_hover_text(t("Eyða öllum tilkynningum úr bjöllunni", "Remove all notifications from the bell")).clicked() {
+                            dismiss_all = true;
                         }
                         if app.unread_pings() > 0 && ui.small_button(t("Merkja öll lesin", "Mark all read")).clicked() {
                             app.settings.pings_read = app.pings.iter().map(|p| p.created).max().unwrap_or(0);
@@ -605,13 +614,18 @@ fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
                             .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                // Hver sendi og hvenær
+                                // Hver sendi og hvenær (og ✕ til að eyða tilkynningunni)
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(crate::tf!("Frá {}", "From {}", p.from)).strong().color(if unread { Color32::WHITE } else { TEXT_DIM }));
                                     ui.label(RichText::new(format!("· {}", crate::app::fmt_date(p.created))).small().color(TEXT_DIM));
                                     if unread {
                                         crate::panels::pill(ui, t("NÝTT", "NEW"), ACCENT, Color32::WHITE);
                                     }
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.add(egui::Button::new(RichText::new("×").size(16.0).color(TEXT_DIM)).frame(false)).on_hover_text(t("Eyða tilkynningu", "Delete notification")).clicked() {
+                                            dismiss = Some(p.id.clone());
+                                        }
+                                    });
                                 });
                                 ui.add(egui::Label::new(RichText::new(crate::app::short(&p.text, 200))).wrap());
                                 ui.add_space(2.0);
@@ -644,6 +658,15 @@ fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
     let on_bell = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()).map(|p| anchor.contains(p)).unwrap_or(false));
     if area.response.clicked_elsewhere() && !on_bell {
         close = true;
+    }
+    if let Some(id) = dismiss {
+        app.dismiss_ping(&id);
+        // listinn breytir um stærð: teikna aftur svo hann birtist rétt
+        ctx.request_repaint();
+    }
+    if dismiss_all {
+        app.dismiss_all_pings();
+        ctx.request_repaint();
     }
     if let Some((p, folder)) = open {
         app.settings.pings_read = app.settings.pings_read.max(p.created);
@@ -1339,6 +1362,7 @@ fn ui_help(app: &mut RynirApp, ctx: &egui::Context) {
                 ("Ctrl+1 / Ctrl+2", t("Flipinn Rýna / Klippa", "Review / Edit tab")),
                 (t("S (í Klippa)", "S (in Edit)"), t("Skera klippu í tvennt við spilunarlínuna", "Split the clip at the playhead")),
                 (t("Delete (í Klippa)", "Delete (in Edit)"), t("Fjarlægja valda klippu", "Remove the selected clip")),
+                (t("Delete (í Rýna)", "Delete (in Review)"), t("Eyða opna myndbandinu (spyr fyrst; á Mac Cmd+Backspace)", "Delete the open video (asks first; on a Mac Cmd+Backspace)")),
                 (t("Draga myndband úr safninu", "Drag a video from the library"), t("Afrita það í Explorer/Finder, tölvupóst eða annað forrit", "Copy it into Explorer/Finder, an email or another app")),
                 ("Alt+1..6, 9, 0", t("Pensill, ör, hringur, ferningur, strokleður, texti, lína, leysir", "Brush, arrow, circle, square, eraser, text, line, laser")),
                 ("Ctrl+Z / Ctrl+Shift+Z", t("Afturkalla / endurgera", "Undo / redo")),

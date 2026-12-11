@@ -54,6 +54,10 @@ pub struct Peer {
 pub struct Delivery {
     pub delivered: Vec<String>,
     pub offline: Vec<String>,
+    /// Auðkenni pinga sem bárust.
+    pub delivered_ids: Vec<String>,
+    /// Ping sem náðu ekki til viðtakanda (hann er ekki með ReelNotes opið).
+    pub undelivered: Vec<Ping>,
 }
 
 struct Shared {
@@ -263,7 +267,7 @@ impl Lan {
         let tx = self.delivery_tx.clone();
         let wake = self.wake.clone();
         std::thread::spawn(move || {
-            let mut d = Delivery { delivered: vec![], offline: vec![] };
+            let mut d = Delivery { delivered: vec![], offline: vec![], delivered_ids: vec![], undelivered: vec![] };
             for ping in pings {
                 let targets: Vec<SocketAddr> = s.peers.lock().unwrap().values().filter(|p| same_user(&p.name, &ping.to)).map(|p| p.addr).collect();
                 let mut ok = false;
@@ -286,8 +290,10 @@ impl Lan {
                 }
                 if ok {
                     d.delivered.push(ping.to.clone());
+                    d.delivered_ids.push(ping.id.clone());
                 } else {
                     d.offline.push(ping.to.clone());
+                    d.undelivered.push(ping);
                 }
             }
             let _ = tx.send(d);

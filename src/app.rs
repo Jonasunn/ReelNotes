@@ -270,6 +270,11 @@ pub struct RynirApp {
     pub pings_seen: std::collections::HashSet<String>,
     /// Tókst að skrifa síðustu ping líka í pósthólfin?
     pub ping_inbox_ok: bool,
+    /// Ping sem hafa ekki náð til viðtakanda enn; send aftur þegar hann opnar ReelNotes.
+    pub outbox: Vec<crate::ping::Ping>,
+    /// Ping úr úthólfinu sem eru í sendingu núna.
+    pub outbox_inflight: std::collections::HashSet<String>,
+    pub last_outbox_try: Instant,
     /// ReelNotes á staðarnetinu (finna aðra og pinga beint).
     pub lan: Option<crate::lan::Lan>,
     /// Hvar myndbönd pinga fundust á þessari tölvu (ping-auðkenni → slóð).
@@ -279,6 +284,8 @@ pub struct RynirApp {
     pub lib_select_scroll: bool,
     /// Myndband sem bíður staðfestingar á eyðingu („Eyða…“ í safninu).
     pub delete_confirm: Option<PathBuf>,
+    /// Prófun (RYNIR_TEST_CLICKS með „ms“): hvar hver smellur er staddur.
+    pub test_click_steps: HashMap<usize, u8>,
     pub test_ping_sent: bool,
     pub test_ping_reported: bool,
     /// Nýjasta pingið sem búið er að láta vita af í þessari keyrslu.
@@ -428,11 +435,15 @@ impl RynirApp {
             lan_pings: Vec::new(),
             pings_seen: Default::default(),
             ping_inbox_ok: false,
+            outbox: Vec::new(),
+            outbox_inflight: Default::default(),
+            last_outbox_try: Instant::now(),
             lan: None,
             ping_paths: HashMap::new(),
             lib_select: None,
             lib_select_scroll: false,
             delete_confirm: None,
+            test_click_steps: HashMap::new(),
             test_ping_sent: false,
             test_ping_reported: false,
             pings_notified: 0,
@@ -464,6 +475,9 @@ impl RynirApp {
                 Err(e) => eprintln!("ReelNotes: staðarnetið er ekki tiltækt ({e})"),
             }
             app.lan_pings = crate::ping::load_received();
+            if app.screenshot.is_none() {
+                app.outbox = crate::ping::load_outbox();
+            }
             // gömul ping sem eru þegar lesin eiga ekki að birtast sem ný
             let read = app.settings.pings_read;
             app.pings_seen = app.lan_pings.iter().filter(|p| p.created <= read).map(|p| p.id.clone()).collect();
@@ -1206,6 +1220,7 @@ impl RynirApp {
         let me = self.settings.user_name.clone();
         let on_frame = self.note_on_frame;
         let reply = self.reply_to.take();
+        let candidates = self.ping_candidates();
         let Some(p) = &mut self.player else { return };
         let parent_frame = reply
             .as_ref()
@@ -1218,12 +1233,10 @@ impl RynirApp {
         };
         // Viðtakendur: þeir sem valdir voru í „Til:“ og þeir sem eru nefndir með @nafn.
         let mut to = self.note_to.clone();
-        let candidates = {
-            let mut c = self.known_users.clone();
-            c.extend(self.lan.as_ref().map(|l| l.online()).unwrap_or_default());
-            c
-        };
-        for u in crate::ping::mentions(&text, &candidates) {
+        let known = crate::ping::mentions(&text, &candidates);
+        // @nafn sem er ekki á listanum er líka ping (viðkomandi fær það þegar hann opnar ReelNotes)
+        let loose = crate::ping::loose_mentions(&text, &known);
+        for u in known.into_iter().chain(loose) {
             if !to.iter().any(|t| crate::review::same_user(t, &u)) && !crate::review::same_user(&u, &me) {
                 to.push(u);
             }
@@ -1244,6 +1257,9 @@ impl RynirApp {
         // Ping: beint á staðarnetinu til þeirra sem eru með ReelNotes opið, og í pósthólf á
         // sameiginlega drifinu svo hinir fái það þegar þeir opna ReelNotes.
         if !to.is_empty() {
+            for t in &to {
+                self.remember_person(t);
+            }
             let root = self.ping_root();
             let pings = crate::ping::make(root.as_deref(), &me, &to, &video, frame, &text);
             if pings.is_empty() {
@@ -1274,11 +1290,40 @@ impl RynirApp {
         self.lan.as_ref().map(|l| l.online()).unwrap_or_default()
     }
 
-    /// Hverjir hægt er að pinga: þeir sem hafa skrifað athugasemdir og þeir sem eru á netinu.
+    /// Man eftir manneskju (sást á netinu, var pinguð eða pingaði mig), svo hægt sé að pinga
+    /// hana síðar þótt hún sé ekki með ReelNotes opið.
+    pub fn remember_person(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || crate::review::same_user(name, &self.settings.user_name) {
+            return;
+        }
+        if !self.settings.known_people.iter().any(|x| crate::review::same_user(x, name)) {
+            self.settings.known_people.push(name.to_string());
+            self.settings.known_people.sort_by_key(|n| n.to_lowercase());
+        }
+    }
+
+    /// Hverjir hægt er að pinga: þeir sem eru á netinu núna (fyrst), þeir sem hafa skrifað
+    /// athugasemdir, og allir sem hafa sést á netinu eða skipst á pingum við mig áður – líka
+    /// þótt þeir séu ekki með ReelNotes opið (þeir fá pingið þegar þeir opna það).
     pub fn ping_candidates(&self) -> Vec<String> {
         let me = &self.settings.user_name;
         let mut v: Vec<String> = vec![];
-        for u in self.online_users().into_iter().chain(self.known_users.iter().cloned()) {
+        let senders: Vec<String> = self.pings.iter().map(|p| p.from.clone()).collect();
+        // fólk sem er nefnt í athugasemdum opna myndbandsins (höfundar og viðtakendur)
+        let in_notes: Vec<String> = self
+            .player
+            .as_ref()
+            .map(|p| p.notes.iter().flat_map(|n| std::iter::once(n.author.clone()).chain(n.to.iter().cloned())).collect())
+            .unwrap_or_default();
+        for u in self
+            .online_users()
+            .into_iter()
+            .chain(self.known_users.iter().cloned())
+            .chain(self.settings.known_people.iter().cloned())
+            .chain(senders)
+            .chain(in_notes)
+        {
             if !crate::review::same_user(&u, me) && !v.iter().any(|x| crate::review::same_user(x, &u)) {
                 v.push(u);
             }
@@ -1434,7 +1479,9 @@ impl RynirApp {
         // viðkomandi sést á netinu (og myndband er opið).
         if !self.test_ping_sent {
             if let Some((who, text)) = std::env::var("RYNIR_TEST_SEND_PING").ok().and_then(|v| v.split_once('|').map(|(a, b)| (a.to_string(), b.to_string()))) {
-                if self.player.is_some() && lan.is_online(&who) {
+                // RYNIR_TEST_SEND_PING_OFFLINE: senda strax, líka þótt viðkomandi sé ekki á netinu
+                let offline_ok = std::env::var_os("RYNIR_TEST_SEND_PING_OFFLINE").is_some() && self.frame_count > 60;
+                if self.player.is_some() && (lan.is_online(&who) || offline_ok) {
                     self.test_ping_sent = true;
                     self.note_draft = format!("@{who} {text}");
                     self.add_note();
@@ -1444,30 +1491,92 @@ impl RynirApp {
         if !reports.is_empty() {
             self.test_ping_reported = true;
         }
+        // Muna eftir öllum sem sjást á netinu, svo hægt sé að pinga þá síðar.
+        for n in self.online_users() {
+            self.remember_person(&n);
+        }
+        let mut outbox_changed = false;
         for d in reports {
+            // Endursending úr úthólfinu: segja bara frá því sem barst.
+            let retried: Vec<String> = d.delivered_ids.iter().filter(|id| self.outbox_inflight.contains(*id)).cloned().collect();
+            for id in d.delivered_ids.iter().chain(d.undelivered.iter().map(|p| &p.id)) {
+                self.outbox_inflight.remove(id);
+            }
+            let before = self.outbox.len();
+            self.outbox.retain(|p| !d.delivered_ids.contains(&p.id));
+            outbox_changed |= self.outbox.len() != before;
+            if !retried.is_empty() {
+                self.say(crate::tf!("Pingið barst núna til {} ✔", "The ping has now reached {} ✔", d.delivered.join(", ")));
+                continue;
+            }
+            // Ping sem ná ekki til viðtakanda bíða í úthólfinu og eru send um leið og hann
+            // opnar ReelNotes (og pósthólfið á sameiginlega drifinu geymir þau líka).
+            for p in d.undelivered {
+                if !self.outbox.iter().any(|o| o.id == p.id) {
+                    self.outbox.push(p);
+                    outbox_changed = true;
+                }
+            }
             let mut parts = vec![];
             if !d.delivered.is_empty() {
                 parts.push(crate::tf!("Pingað: {} ✔", "Pinged: {} ✔", d.delivered.join(", ")));
             }
             if !d.offline.is_empty() {
-                parts.push(if self.ping_inbox_ok {
-                    crate::tf!(
-                        "{} er ekki með ReelNotes opið – fær pingið þegar það er opnað",
-                        "{} doesn't have ReelNotes open – they'll get the ping when they open it",
-                        d.offline.join(", ")
-                    )
-                } else {
-                    crate::tf!(
-                        "{} fannst ekki á netinu og engin sameiginleg mappa er valin – pingið náði ekki til þeirra",
-                        "{} wasn't found on the network and no shared folder is chosen – the ping didn't reach them",
-                        d.offline.join(", ")
-                    )
-                });
+                parts.push(crate::tf!(
+                    "{} er ekki með ReelNotes opið – fær pingið um leið og það er opnað",
+                    "{} doesn't have ReelNotes open – they'll get the ping as soon as they open it",
+                    d.offline.join(", ")
+                ));
             }
-            self.say(parts.join(" · "));
+            if !parts.is_empty() {
+                self.say(parts.join(" · "));
+            }
+        }
+        // Úthólfið: senda aftur til þeirra sem eru komnir á netið (á 3 sekúndna fresti).
+        if !self.outbox.is_empty() && self.last_outbox_try.elapsed() > Duration::from_secs(3) {
+            self.last_outbox_try = Instant::now();
+            let month = 30 * 24 * 3600;
+            let now = now_secs();
+            let before = self.outbox.len();
+            self.outbox.retain(|p| now - p.created < month);
+            outbox_changed |= self.outbox.len() != before;
+            if let Some(lan) = &self.lan {
+                let ready: Vec<crate::ping::Ping> =
+                    self.outbox.iter().filter(|p| !self.outbox_inflight.contains(&p.id) && lan.is_online(&p.to)).cloned().collect();
+                if !ready.is_empty() {
+                    for p in &ready {
+                        self.outbox_inflight.insert(p.id.clone());
+                    }
+                    lan.send_pings(ready);
+                }
+            }
+        }
+        if outbox_changed && self.screenshot.is_none() {
+            crate::ping::save_outbox(&self.outbox);
         }
         if got {
             self.merge_and_notify(ctx);
+        }
+    }
+
+    /// Eyðir tilkynningu úr bjöllunni (hún birtist ekki aftur).
+    pub fn dismiss_ping(&mut self, id: &str) {
+        if !self.settings.pings_dismissed.iter().any(|x| x == id) {
+            self.settings.pings_dismissed.push(id.to_string());
+        }
+        // ekki láta listann vaxa endalaust: bara auðkenni sem eru enn til
+        if self.settings.pings_dismissed.len() > 2000 {
+            let live: std::collections::HashSet<String> = self.lan_pings.iter().chain(self.inbox_pings.iter()).map(|p| p.id.clone()).collect();
+            self.settings.pings_dismissed.retain(|x| live.contains(x));
+        }
+        self.pings.retain(|p| p.id != id);
+    }
+
+    /// Eyðir öllum tilkynningum úr bjöllunni.
+    pub fn dismiss_all_pings(&mut self) {
+        let ids: Vec<String> = self.pings.iter().map(|p| p.id.clone()).collect();
+        for id in ids {
+            self.dismiss_ping(&id);
         }
     }
 
@@ -1479,7 +1588,13 @@ impl RynirApp {
                 all.push(p.clone());
             }
         }
+        // tilkynningar sem notandinn eyddi birtast ekki aftur
+        all.retain(|p| !self.settings.pings_dismissed.contains(&p.id));
         all.sort_by_key(|p| p.created);
+        let senders: Vec<String> = all.iter().map(|p| p.from.clone()).collect();
+        for s in senders {
+            self.remember_person(&s);
+        }
         let read = self.settings.pings_read;
         let fresh: Vec<crate::ping::Ping> = all.iter().filter(|p| p.created > read && !self.pings_seen.contains(&p.id)).cloned().collect();
         self.pings = all;
@@ -1732,6 +1847,17 @@ impl RynirApp {
         if pressed(Modifiers::NONE, Key::Minus) {
             self.zoom = (self.zoom / 1.25).max(0.25);
         }
+        // Delete (eða Cmd+Backspace eins og í Finder): eyða opna/valda myndbandinu – spyr fyrst.
+        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::COMMAND, Key::Backspace) {
+            let target = self.lib_select.clone().or_else(|| self.player.as_ref().map(|p| p.info.path.clone()));
+            match target {
+                Some(p) => self.delete_confirm = Some(p),
+                None => self.say(crate::i18n::t(
+                    "Veldu myndband í safninu fyrst, svo Delete til að eyða því.",
+                    "Pick a video in the library first, then Delete to delete it.",
+                )),
+            }
+        }
         if pressed(Modifiers::NONE, Key::Backspace) {
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
@@ -1957,21 +2083,54 @@ impl eframe::App for RynirApp {
     /// Eftir drátt út úr glugganum fær egui ekki „músinni sleppt“ (stýrikerfið gleypir það),
     /// svo því er bætt við hér; annars héldi Rýnir að enn væri verið að draga.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Prófun: RYNIR_TEST_KEYS="Delete@100;Escape@140" ýtir á lykla í þessum römmum.
+        if let Ok(spec) = std::env::var("RYNIR_TEST_KEYS") {
+            let f = self.frame_count + 1;
+            for k in spec.split(';') {
+                let Some((name, at)) = k.split_once('@') else { continue };
+                let (Some(key), Ok(at)) = (egui::Key::from_name(name.trim()), at.trim().parse::<u64>()) else { continue };
+                if f == at || f == at + 1 {
+                    raw.events.push(egui::Event::Key { key, physical_key: None, pressed: f == at, repeat: false, modifiers: Default::default() });
+                }
+            }
+        }
         // Prófun: RYNIR_TEST_CLICKS="x,y@rammi;x,y@rammi" smellir á þessa staði (músin færð í
         // rammanum á undan, ýtt niður í rammanum og sleppt í þeim næsta).
+        // „x,y@3500ms“ = smellt þegar 3,5 sekúndur eru liðnar (óháð því hve hratt er teiknað).
         if let Ok(spec) = std::env::var("RYNIR_TEST_CLICKS") {
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let started = *START.get_or_init(Instant::now);
             let f = self.frame_count + 1;
-            for c in spec.split(';') {
+            for (ci, c) in spec.split(';').enumerate() {
                 // „R“ á undan = hægrismellur
                 let (c, which) = match c.trim().strip_prefix('R') {
                     Some(rest) => (rest, egui::PointerButton::Secondary),
                     None => (c.trim(), egui::PointerButton::Primary),
                 };
                 let Some((xy, at)) = c.split_once('@') else { continue };
-                let (Some((x, y)), Ok(at)) = (xy.split_once(','), at.trim().parse::<u64>()) else { continue };
+                let Some((x, y)) = xy.split_once(',') else { continue };
                 let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { continue };
                 let pos = egui::Pos2::new(x, y);
                 let button = |pressed| egui::Event::PointerButton { pos, button: which, pressed, modifiers: Default::default() };
+                if let Some(ms) = at.trim().strip_suffix("ms").and_then(|m| m.parse::<u64>().ok()) {
+                    _ctx.request_repaint_after(Duration::from_millis(50));
+                    if started.elapsed() < Duration::from_millis(ms) {
+                        continue;
+                    }
+                    let step = self.test_click_steps.entry(ci).or_insert(0);
+                    match *step {
+                        0 => raw.events.push(egui::Event::PointerMoved(pos)),
+                        1 => {
+                            raw.events.push(egui::Event::PointerMoved(pos));
+                            raw.events.push(button(true));
+                        }
+                        2 => raw.events.push(button(false)),
+                        _ => {}
+                    }
+                    *step = (*step + 1).min(3);
+                    continue;
+                }
+                let Ok(at) = at.trim().parse::<u64>() else { continue };
                 if f + 1 == at {
                     raw.events.push(egui::Event::PointerMoved(pos));
                 } else if f == at {
@@ -2178,6 +2337,7 @@ impl eframe::App for RynirApp {
                 || (std::env::var_os("RYNIR_TEST_PINGS").is_some() && self.pings.is_empty() && waited < Duration::from_secs(10))
                 || (self.updater.busy() && waited < Duration::from_secs(25))
                 || (std::env::var_os("RYNIR_TEST_SEND_PING").is_some() && !self.test_ping_reported && waited < Duration::from_secs(25))
+                || (std::env::var_os("RYNIR_TEST_SEND_PING_OFFLINE").is_some() && !self.outbox.is_empty() && waited < Duration::from_secs(40))
                 || (std::env::var_os("RYNIR_TEST_WAIT_SECS").and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok())).map(|s| waited < Duration::from_secs(s)).unwrap_or(false));
             let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20)) && (!captions_busy || waited > Duration::from_secs(180));
             if self.frame_count >= 120 && ready && !self.screenshot_sent {

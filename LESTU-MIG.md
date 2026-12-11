@@ -36,7 +36,8 @@
 * **Draga út:** gríptu myndband í safninu og dragðu það yfir í Explorer/Finder, tölvupóst,
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
 * Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
-* **Eyða myndbandi:** hægrismelltu á það í safninu → *Eyða…* og staðfestu. Myndbandið og
+* **Eyða myndbandi:** hægrismelltu á það í safninu → *Eyða…*, eða veldu það og ýttu á
+  **Delete** (á Mac Cmd+Backspace), og staðfestu (Enter eða *Eyða*). Myndbandið og
   athugasemdir þess fara í ruslafötuna (á Mac í ruslið) og má sækja þangað aftur. Á netdrifi
   er engin ruslafata: þá er eytt varanlega og ReelNotes varar við því fyrst.
 
@@ -95,8 +96,12 @@ breytast ekki.
    (grænn punktur • við nafnið í „Til:“ og í bjöllunni). Ping til þeirra fer beint á tölvuna
    þeirra og birtist strax; þú færð staðfestingu („Pingað: Jón ✔“). Þannig má pinga hvern sem
    er með ReelNotes opið, líka þá sem hafa aldrei skrifað athugasemd.
-   Ping eru líka sett í `_ReelNotes\_pings` í sameiginlegu möppunni, svo þeir sem eru ekki með
-   ReelNotes opið fá þau næst þegar þeir opna það (allir þurfa þá sömu sameiginlegu möppu).
+   **Ekki með ReelNotes opið?** Það má samt pinga viðkomandi: veldu hann í „Til:“ (þar eru
+   allir sem hafa sést á netinu, skrifað athugasemd eða skipst á pingum við þig – og *Annað
+   nafn…* fyrir nýtt nafn) eða skrifaðu @nafn. Pingið bíður og berst um leið og hann opnar
+   ReelNotes; þú færð staðfestingu („Pingið barst núna til Jón ✔“). Ping eru líka sett í
+   `_ReelNotes\_pings` í sameiginlegu möppunni, svo þau berast líka þótt þín tölva sé slökkt.
+   **Eyða tilkynningum:** í bjöllunni er **×** á hverri tilkynningu og **Eyða öllum** efst.
    *Eldveggur:* í fyrsta skipti sem ReelNotes er opnað spyr Windows hvort það megi nota netið
    – veldu **Einkanet (Private)**. Ef ReelNotes er sett upp fyrir alla notendur (sem
    stjórnandi) gerir uppsetningin þetta sjálf. ReelNotes notar UDP-port 47811 á staðarnetinu.
