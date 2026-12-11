@@ -85,7 +85,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                     Content::Media { media } => {
                         let Some(m) = p.media(*media) else { continue };
                         let path = match (&m.path, m.sample) {
-                            (Some(pth), _) => pth.clone(),
+                            (Some(pth), _) => std::path::absolute(pth).unwrap_or_else(|_| pth.clone()),
                             (None, Some(i)) => {
                                 let f = tmp.join(format!("sample{i}.png"));
                                 if !f.exists() {
@@ -131,9 +131,11 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                     }
                     Content::Text(style) => {
                         let img = raster::text_picture(style, ch as f32, raster::text_max_width(cw as f32, &c.tf));
-                        let f = tmp.join(format!("text{}.png", c.id));
-                        img.save_png(&f)?;
-                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), f.to_string_lossy().into()]);
+                        // short name, relative to the work folder ffmpeg runs in: keeps the
+                        // command line short even with hundreds of captions (Windows limit)
+                        let name = format!("t{}.png", c.id);
+                        img.save_png(&tmp.join(&name))?;
+                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), name]);
                         chain.push("setpts=PTS-STARTPTS".into());
                         pw = img.w as f32 * c.tf.scale * c.tf.sx;
                         ph = img.h as f32 * c.tf.scale * c.tf.sy;
@@ -141,9 +143,9 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                     Content::Sticker { shape, color } => {
                         let size = (ch as f32 * 0.3) as usize;
                         let img = raster::sticker_picture(*shape, *color, size);
-                        let f = tmp.join(format!("sticker{}.png", c.id));
-                        img.save_png(&f)?;
-                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), f.to_string_lossy().into()]);
+                        let name = format!("s{}.png", c.id);
+                        img.save_png(&tmp.join(&name))?;
+                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), name]);
                         chain.push("setpts=PTS-STARTPTS".into());
                         pw = img.w as f32 * c.tf.scale * c.tf.sx;
                         ph = img.h as f32 * c.tf.scale * c.tf.sy;
@@ -227,7 +229,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     for track in p.tracks.iter().filter(|t| t.kind == TrackKind::Audio && !t.muted) {
         for c in &track.clips {
             let Some(m) = c.media_id().and_then(|id| p.media(id)) else { continue };
-            let Some(path) = &m.path else { continue };
+            let Some(path) = m.path.as_ref().map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone())) else { continue };
             if c.muted || !m.has_audio {
                 continue;
             }
@@ -244,7 +246,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
 
     let script = tmp.join("graph.txt");
     std::fs::write(&script, graph.join(";\n")).map_err(|e| e.to_string())?;
-    args.extend(["-filter_complex_script".into(), script.to_string_lossy().into()]);
+    args.extend([crate::cutline::media::filter_file_option(&ff).into(), "graph.txt".into()]);
     args.extend(["-map".into(), "[vout]".into(), "-map".into(), "[aout]".into()]);
     let crf = match (s.quality, s.hevc) {
         (0, false) => 26,
@@ -273,10 +275,13 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
         args.extend(["-movflags".into(), "+faststart".into()]);
     }
     args.extend(["-progress".into(), "pipe:1".into(), "-nostats".into()]);
+    // ffmpeg runs in the work folder (see below), so every other path must be absolute
+    let out = std::path::absolute(&out).unwrap_or(out);
     args.push(out.to_string_lossy().into());
 
     let (tx, rx) = channel();
     let mut child = command(&ff)
+        .current_dir(&tmp)
         .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -310,7 +310,9 @@ impl RynirApp {
         if let Some(l) = args.lang {
             settings.language = l;
         }
-        let tools = Tools::find(&settings.ffmpeg_dir);
+        // Prófun: RYNIR_TEST_FFMPEG_DIR=<mappa> notar ffmpeg úr þessari möppu.
+        let ff_dir = std::env::var("RYNIR_TEST_FFMPEG_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| settings.ffmpeg_dir.clone());
+        let tools = Tools::find(&ff_dir);
 
         let (thumb_tx, req_rx) = channel::<(Tools, PathBuf)>();
         let (res_tx, thumb_rx) = channel::<(PathBuf, Option<FrameImg>)>();
@@ -1841,6 +1843,10 @@ impl eframe::App for RynirApp {
             }
         }
         if let Some(ed) = &mut self.editor {
+            // ffmpeg sem fannst (eða var valið í Stillingum síðar) gildir líka í klippiflipanum
+            if let Some(t) = &self.tools {
+                crate::cutline::media::set_tools(t.ffmpeg.clone(), t.ffprobe.clone());
+            }
             let root = self.settings.shared_folder.trim();
             ed.shared_root = (!root.is_empty()).then(|| PathBuf::from(root));
             ed.default_dir = self.lib_dir.clone();
@@ -1899,7 +1905,7 @@ impl eframe::App for RynirApp {
             let waited = START.get_or_init(Instant::now).elapsed();
             let video_ready = self.player.as_ref().map_or(true, |p| p.texture.is_some());
             // Myndatexti í vinnslu (prófun): bíða þar til hann er kominn (í mesta lagi 3 mín.).
-            let captions_busy = self.editor.as_ref().map_or(false, |e| e.captions.running.is_some() || e.importing > 0)
+            let captions_busy = self.editor.as_ref().map_or(false, |e| e.captions.running.is_some() || e.importing > 0 || e.export.running.is_some())
                 || (std::env::var_os("RYNIR_TEST_PINGS").is_some() && self.pings.is_empty() && waited < Duration::from_secs(10))
                 || (self.updater.busy() && waited < Duration::from_secs(25));
             let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20)) && (!captions_busy || waited > Duration::from_secs(180));

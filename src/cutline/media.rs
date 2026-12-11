@@ -59,6 +59,32 @@ pub fn tool(name: &str) -> Option<PathBuf> {
     found
 }
 
+/// How this ffmpeg reads a filter graph from a file. ffmpeg 7 added `-/filter_complex <file>`
+/// and ffmpeg 8 removed the old `-filter_complex_script <file>`, so ask the ffmpeg once which
+/// one it understands (older builds only know the old one).
+pub fn filter_file_option(ff: &Path) -> &'static str {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, &'static str>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = cache.lock().unwrap().get(ff) {
+        return v;
+    }
+    let probe = std::env::temp_dir().join(format!("reelnotes_ffprobe_graph_{}.txt", std::process::id()));
+    let new_ok = std::fs::write(&probe, "color=c=black:s=16x16:d=0.1[v]").is_ok()
+        && command(ff)
+            .args(["-hide_banner", "-v", "error", "-/filter_complex"])
+            .arg(&probe)
+            .args(["-map", "[v]", "-f", "null", "-"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+    let _ = std::fs::remove_file(&probe);
+    let opt = if new_ok { "-/filter_complex" } else { "-filter_complex_script" };
+    cache.lock().unwrap().insert(ff.to_path_buf(), opt);
+    opt
+}
+
 pub fn command(tool_path: &Path) -> Command {
     let mut c = Command::new(tool_path);
     #[cfg(windows)]

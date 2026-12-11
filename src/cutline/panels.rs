@@ -1241,8 +1241,15 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if !running && accent_button(ui, "Export", vec2(100.0, 30.0)).clicked() && app.ffmpeg_ok {
-                    match crate::cutline::export::start(&app.project, &app.export.settings) {
+                if !running && accent_button(ui, "Export", vec2(100.0, 30.0)).clicked() {
+                    // ffmpeg may have been set up (Settings) after the editor opened: look again
+                    app.ffmpeg_ok = crate::cutline::media::tool("ffmpeg").is_some();
+                    let started = if app.ffmpeg_ok {
+                        crate::cutline::export::start(&app.project, &app.export.settings)
+                    } else {
+                        Err("FFmpeg wasn't found, so the video can't be written. Choose the ffmpeg folder in Settings.".to_string())
+                    };
+                    match started {
                         Ok(rx) => {
                             app.export.running = Some(rx);
                             app.export.progress = 0.0;

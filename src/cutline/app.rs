@@ -948,6 +948,34 @@ impl App {
                 self.save_to(PathBuf::from(f));
             }
         }
+        // Test: RYNIR_TEST_EXPORT=<folder> exports once the clips (and captions) are in, and writes
+        // the outcome to <folder>/result.txt.
+        if let Some(dir) = std::env::var_os("RYNIR_TEST_EXPORT").map(PathBuf::from) {
+            let busy = self.importing > 0 || !self.auto_place.is_empty() || self.captions.running.is_some();
+            let want_caps = std::env::var_os("RYNIR_TEST_CAPTIONS").is_some();
+            let caps_ready = !want_caps || !self.caption_ids().is_empty() || self.captions.error.is_some();
+            if !busy && caps_ready && self.clip_count() > 0 && self.export.running.is_none() && self.export.result.is_none() && !self.export.open {
+                self.export.open = true;
+                self.export.settings.folder = dir.clone();
+                self.export.settings.name = "export-test".into();
+                self.export.settings.resolution = 480;
+                match crate::cutline::export::start(&self.project, &self.export.settings) {
+                    Ok(rx) => self.export.running = Some(rx),
+                    Err(e) => self.export.result = Some(Err(e)),
+                }
+            }
+            if let Some(r) = &self.export.result {
+                let line = match r {
+                    Ok(p) => format!("OK {}", p.display()),
+                    Err(e) => format!("FAILED {e}"),
+                };
+                let f = dir.join("result.txt");
+                if std::fs::read_to_string(&f).ok().as_deref() != Some(line.as_str()) {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(f, line);
+                }
+            }
+        }
         // Test: RYNIR_TEST_CAPTIONS=<accuracy 0-2> makes captions once the imported clips are in.
         if self.importing == 0 && self.auto_place.is_empty() && self.captions.running.is_none() && self.clip_count() > 0 && self.captions.status.is_empty() {
             if let Some(q) = std::env::var("RYNIR_TEST_CAPTIONS").ok().and_then(|v| v.parse::<usize>().ok()) {
