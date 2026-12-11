@@ -1,0 +1,1288 @@
+//! Top bar, media panel (left), inspector (right), export window.
+use crate::cutline::app::{App, LeftTab};
+use crate::cutline::icons;
+use crate::cutline::model::*;
+use crate::cutline::player::timecode;
+use crate::cutline::raster;
+use crate::cutline::theme;
+use crate::cutline::timeline::media_thumb;
+use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind};
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(title).size(13.0).color(theme::TEXT_STRONG).strong());
+    ui.add_space(2.0);
+}
+
+fn accent_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let col = if resp.hovered() { theme::ACCENT_HOVER } else { theme::ACCENT };
+    ui.painter().rect_filled(r, 4.0, col);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), theme::ON_ACCENT);
+    resp
+}
+
+pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
+    egui::TopBottomPanel::top("cl_top").exact_height(40.0).frame(egui::Frame::new().fill(theme::PANEL_HEAD).inner_margin(egui::Margin::symmetric(10, 0))).show_inside(ui, |ui| {
+        let full = ui.max_rect();
+        ui.horizontal_centered(|ui| {
+            ui.menu_button("Menu", |ui| {
+                if ui.button("New project").clicked() {
+                    ui.close_menu();
+                    app.request(crate::cutline::app::Pending::New);
+                }
+                if ui.button("Open project…   Ctrl+O").clicked() {
+                    ui.close_menu();
+                    app.open_project();
+                }
+                if ui.button("Save project   Ctrl+S").clicked() {
+                    ui.close_menu();
+                    app.save_project(false);
+                }
+                if ui.button("Save project as…   Ctrl+Shift+S").clicked() {
+                    ui.close_menu();
+                    app.save_project(true);
+                }
+                ui.separator();
+                if ui.button("Import media   Ctrl+I").clicked() {
+                    ui.close_menu();
+                    app.import_dialog(false);
+                }
+                if ui.button("Auto captions…").clicked() {
+                    ui.close_menu();
+                    app.left_tab = LeftTab::Text;
+                    app.left_sub = 2;
+                }
+                if ui.button("Export   Ctrl+E").clicked() {
+                    ui.close_menu();
+                    app.open_export();
+                }
+                ui.separator();
+                ui.label(RichText::new("Shortcuts").color(theme::TEXT_DIM));
+                for (k, v) in [("Space", "Play / pause"), ("Ctrl+B", "Split"), ("Del", "Delete"), ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"), ("Ctrl+C / Ctrl+V", "Copy / paste"), ("← →", "One frame"), ("Ctrl+= / Ctrl+-", "Zoom timeline")] {
+                    ui.label(RichText::new(format!("{k}  —  {v}")).size(11.0).color(theme::TEXT_FAINT));
+                }
+            });
+            ui.add_space(4.0);
+            // Save is always in sight; it says when there are unsaved changes.
+            let (label, tip) = match (&app.project_path, app.dirty) {
+                (None, _) => ("Save…".to_string(), "Save this edit as a project file, e.g. on the shared server (Ctrl+S)".to_string()),
+                (Some(p), true) => ("Save ●".to_string(), format!("Save changes to {} (Ctrl+S)", p.display())),
+                (Some(p), false) => ("Saved ✔".to_string(), format!("Everything is saved in {}", p.display())),
+            };
+            let b = if app.dirty { egui::Button::new(RichText::new(label).color(theme::ON_ACCENT)).fill(theme::ACCENT) } else { egui::Button::new(label) };
+            if ui.add(b).on_hover_text(tip).clicked() {
+                app.save_project(false);
+            }
+            if ui.button("Open…").on_hover_text("Open a saved edit project (Ctrl+O)").clicked() {
+                app.open_project();
+            }
+        });
+        // project name in the middle
+        let name_rect = Rect::from_center_size(full.center(), vec2(280.0, 26.0));
+        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        if app.rename_project {
+            let r = cui.add(egui::TextEdit::singleline(&mut app.project.name).horizontal_align(egui::Align::Center));
+            if r.lost_focus() {
+                app.rename_project = false;
+                app.export.settings.name = app.project.name.clone();
+            } else {
+                r.request_focus();
+            }
+        } else if cui.add(egui::Label::new(RichText::new(&app.project.name).color(theme::TEXT)).sense(Sense::click())).on_hover_text("Click to rename").clicked() {
+            app.rename_project = true;
+        }
+        // export on the right
+        let er = Rect::from_min_size(pos2(full.right() - 92.0, full.center().y - 14.0), vec2(84.0, 28.0));
+        let mut eui = ui.new_child(egui::UiBuilder::new().max_rect(er));
+        if accent_button(&mut eui, "Export", vec2(84.0, 28.0)).on_hover_text("Export (Ctrl+E)").clicked() {
+            app.open_export();
+        }
+    });
+}
+
+fn tab_icon(t: LeftTab) -> &'static str {
+    match t {
+        LeftTab::Media => "media",
+        LeftTab::Audio => "audio",
+        LeftTab::Text => "text",
+        LeftTab::Stickers => "stickers",
+        LeftTab::Effects => "effects",
+        LeftTab::Transitions => "transitions",
+        LeftTab::Filters => "filters",
+        LeftTab::Adjustment => "adjust",
+    }
+}
+
+pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = &ui.ctx().clone();
+    egui::SidePanel::left("cl_left")
+        .resizable(true)
+        .default_width(330.0)
+        .min_width(260.0)
+        .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
+        .show_inside(ui, |ui| {
+            ui.expand_to_include_rect(ui.max_rect());
+            let full = ui.max_rect();
+            // category tabs
+            let tabs_r = Rect::from_min_size(full.min, vec2(full.width(), 54.0));
+            ui.painter().rect_filled(tabs_r, 0.0, theme::PANEL_HEAD);
+            let n = LeftTab::ALL.len() as f32;
+            let w = (tabs_r.width() - 8.0) / n;
+            for (i, t) in LeftTab::ALL.iter().enumerate() {
+                let r = Rect::from_min_size(pos2(tabs_r.left() + 4.0 + i as f32 * w, tabs_r.top() + 4.0), vec2(w, 46.0));
+                let resp = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
+                let active = app.left_tab == *t;
+                let col = if active { theme::ACCENT } else if resp.hovered() { Color32::WHITE } else { theme::TEXT_DIM };
+                icons::draw(ui.painter(), Rect::from_center_size(r.center() - vec2(0.0, 8.0), vec2(18.0, 18.0)), tab_icon(*t), col);
+                ui.painter().text(r.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, t.label(), egui::FontId::proportional(10.0), col);
+                if resp.clicked() {
+                    app.left_tab = *t;
+                    app.left_sub = 0;
+                }
+            }
+            ui.painter().line_segment([tabs_r.left_bottom(), tabs_r.right_bottom()], Stroke::new(1.0, theme::GAP));
+            // sub navigation
+            let subs: &[&str] = match app.left_tab {
+                LeftTab::Media => &["Local", "Library"],
+                LeftTab::Audio => &["Local"],
+                LeftTab::Text => &["Add text", "Styles", "Auto captions"],
+                LeftTab::Stickers => &["Shapes"],
+                LeftTab::Effects => &["Video effects"],
+                LeftTab::Transitions => &["Basic"],
+                LeftTab::Filters => &["Filters"],
+                LeftTab::Adjustment => &["Adjust"],
+            };
+            let nav = Rect::from_min_max(pos2(full.left(), tabs_r.bottom() + 1.0), pos2(full.left() + 84.0, full.bottom()));
+            for (i, s) in subs.iter().enumerate() {
+                let r = Rect::from_min_size(pos2(nav.left() + 6.0, nav.top() + 8.0 + i as f32 * 32.0), vec2(nav.width() - 12.0, 28.0));
+                let resp = ui.interact(r, ui.id().with(("sub", i)), Sense::click());
+                let active = app.left_sub == i;
+                if active {
+                    ui.painter().rect_filled(r, 4.0, theme::CARD);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(r, 4.0, theme::CARD_HOVER);
+                }
+                ui.painter().text(r.left_center() + vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, *s, egui::FontId::proportional(12.0), if active { theme::TEXT_STRONG } else { theme::TEXT_DIM });
+                if resp.clicked() {
+                    app.left_sub = i;
+                }
+            }
+            ui.painter().line_segment([nav.right_top(), nav.right_bottom()], Stroke::new(1.0, theme::LINE));
+            let content = Rect::from_min_max(pos2(nav.right() + 10.0, nav.top() + 8.0), pos2(full.right() - 8.0, full.bottom() - 4.0));
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
+            let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            // Test: RYNIR_TEST_SCROLL=<px> scrolls this panel down (to check what's below).
+            if let Some(px) = std::env::var("RYNIR_TEST_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
+                scroll = scroll.vertical_scroll_offset(px);
+            }
+            scroll.show(&mut cui, |ui| match app.left_tab {
+                LeftTab::Media => media_tab(app, ui, ctx),
+                LeftTab::Audio => audio_tab(app, ui),
+                LeftTab::Text => text_tab(app, ui),
+                LeftTab::Stickers => sticker_tab(app, ui, ctx),
+                LeftTab::Effects => effects_tab(app, ui),
+                LeftTab::Transitions => transitions_tab(app, ui),
+                LeftTab::Filters => filters_tab(app, ui, ctx),
+                LeftTab::Adjustment => adjust_tab(app, ui),
+            });
+        });
+}
+
+fn fmt_dur(d: f64) -> String {
+    let s = d.round() as i64;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn import_card(app: &mut App, ui: &mut egui::Ui, audio_only: bool) {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 74.0), Sense::click());
+    ui.painter().rect_filled(r, 6.0, if resp.hovered() { theme::CARD_HOVER } else { theme::CARD });
+    ui.painter().rect_stroke(r, 6.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+    icons::draw(ui.painter(), Rect::from_center_size(r.center() - vec2(0.0, 12.0), vec2(20.0, 20.0)), "import", theme::TEXT);
+    ui.painter().text(r.center() + vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, "Import", egui::FontId::proportional(13.0), theme::TEXT_STRONG);
+    ui.painter().text(r.center() + vec2(0.0, 26.0), egui::Align2::CENTER_CENTER, "or drop files on the window", egui::FontId::proportional(10.0), theme::TEXT_FAINT);
+    if resp.on_hover_text("Import videos, photos and sounds (Ctrl+I)").clicked() {
+        app.import_dialog(audio_only);
+    }
+    if !app.ffmpeg_ok {
+        ui.label(RichText::new("FFmpeg isn't installed, so only photos can be imported, and export is off.").size(11.0).color(theme::DANGER));
+    }
+    if app.importing > 0 {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(format!("Importing {}…", app.importing)).size(11.0));
+        });
+    }
+}
+
+fn media_card(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, m: &Media, w: f32) {
+    let h = w * 9.0 / 16.0;
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h + 18.0), Sense::click_and_drag());
+    let img_r = Rect::from_min_size(r.min, vec2(w, h));
+    ui.painter().rect_filled(img_r, 4.0, theme::CARD);
+    if let Some((tex, aspect)) = media_thumb(app, ctx, m.id, 0.0) {
+        let (mut iw, mut ih) = (w, w / aspect);
+        if ih > h {
+            ih = h;
+            iw = h * aspect;
+        }
+        ui.painter().image(tex, Rect::from_center_size(img_r.center(), vec2(iw, ih)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    } else if m.kind == MediaKind::Audio {
+        icons::draw(ui.painter(), Rect::from_center_size(img_r.center(), vec2(26.0, 26.0)), "audio", theme::ACCENT);
+    } else {
+        ui.painter().text(img_r.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(14.0), theme::TEXT_FAINT);
+    }
+    if m.kind != MediaKind::Image {
+        let d = fmt_dur(m.duration);
+        let dr = Rect::from_min_size(pos2(img_r.right() - 40.0, img_r.bottom() - 18.0), vec2(36.0, 15.0));
+        ui.painter().rect_filled(dr, 3.0, Color32::from_black_alpha(150));
+        ui.painter().text(dr.center(), egui::Align2::CENTER_CENTER, d, egui::FontId::proportional(10.0), Color32::WHITE);
+    }
+    let used = app.project.tracks.iter().flat_map(|t| t.clips.iter()).any(|c| c.media_id() == Some(m.id));
+    if used {
+        let ur = Rect::from_min_size(img_r.left_top() + vec2(4.0, 4.0), vec2(34.0, 15.0));
+        ui.painter().rect_filled(ur, 3.0, Color32::from_black_alpha(150));
+        ui.painter().text(ur.center(), egui::Align2::CENTER_CENTER, "Added", egui::FontId::proportional(9.5), theme::TEXT);
+    }
+    if resp.hovered() {
+        ui.painter().rect_stroke(img_r, 4.0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Inside);
+        let pr = Rect::from_min_size(pos2(img_r.right() - 24.0, img_r.top() + 4.0), vec2(20.0, 20.0));
+        ui.painter().rect_filled(pr, 10.0, theme::ACCENT);
+        icons::draw(ui.painter(), pr.shrink(5.0), "plus", theme::ON_ACCENT);
+        if resp.clicked() {
+            if let Some(p) = resp.interact_pointer_pos() {
+                if pr.contains(p) {
+                    app.add_media_to_timeline(m.id, None, None);
+                }
+            }
+        }
+    }
+    let mut name = m.name.clone();
+    if name.chars().count() > 22 {
+        name = name.chars().take(20).collect::<String>() + "…";
+    }
+    ui.painter().text(pos2(r.left() + 2.0, img_r.bottom() + 9.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(10.5), theme::TEXT_DIM);
+    if resp.double_clicked() {
+        app.add_media_to_timeline(m.id, None, None);
+    }
+    if resp.drag_started() {
+        app.media_drag = Some(m.id);
+    }
+    resp.on_hover_text("Click + or double-click to add · drag onto the timeline");
+}
+
+fn grid(ui: &mut egui::Ui, cols_min_w: f32) -> (usize, f32) {
+    let avail = ui.available_width();
+    let cols = ((avail + 8.0) / (cols_min_w + 8.0)).floor().max(1.0) as usize;
+    let w = (avail - 8.0 * (cols as f32 - 1.0)) / cols as f32;
+    (cols, w)
+}
+
+fn media_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    if app.left_sub == 1 {
+        section(ui, "Sample pictures");
+        ui.label(RichText::new("Built-in pictures to try editing with.").size(11.0).color(theme::TEXT_FAINT));
+        ui.add_space(4.0);
+        let samples: Vec<Media> = app.project.media.iter().filter(|m| m.sample.is_some()).cloned().collect();
+        if samples.len() < 4 {
+            for i in 0..4u8 {
+                if !app.project.media.iter().any(|m| m.sample == Some(i)) {
+                    let id = app.project.id();
+                    let m = Media { id, name: raster::SAMPLE_NAMES[i as usize].into(), path: None, rel: None, sample: Some(i), kind: MediaKind::Image, duration: 0.0, width: 1280, height: 720, has_audio: false };
+                    app.ensure_extras(&m);
+                    app.project.media.push(m);
+                }
+            }
+        }
+        let samples: Vec<Media> = app.project.media.iter().filter(|m| m.sample.is_some()).cloned().collect();
+        cards(app, ui, ctx, &samples);
+        return;
+    }
+    import_card(app, ui, false);
+    ui.add_space(8.0);
+    let list: Vec<Media> = app.project.media.iter().filter(|m| m.kind != MediaKind::Audio).cloned().collect();
+    cards(app, ui, ctx, &list);
+}
+
+fn cards(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, list: &[Media]) {
+    let (cols, w) = grid(ui, 104.0);
+    for chunk in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for m in chunk {
+                media_card(app, ui, ctx, m, w);
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+fn audio_tab(app: &mut App, ui: &mut egui::Ui) {
+    import_card(app, ui, true);
+    ui.add_space(8.0);
+    let list: Vec<Media> = app.project.media.iter().filter(|m| m.kind == MediaKind::Audio || (m.kind == MediaKind::Video && m.has_audio)).cloned().collect();
+    if list.is_empty() {
+        ui.label(RichText::new("No sounds yet. Import music or sound effects.").size(11.0).color(theme::TEXT_FAINT));
+    }
+    for m in list {
+        let w = ui.available_width();
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click_and_drag());
+        ui.painter().rect_filled(r, 4.0, if resp.hovered() { theme::CARD_HOVER } else { theme::CARD });
+        icons::draw(ui.painter(), Rect::from_center_size(r.left_center() + vec2(22.0, 0.0), vec2(18.0, 18.0)), "audio", theme::ACCENT);
+        let label = if m.kind == MediaKind::Video { format!("{} (sound only)", m.name) } else { m.name.clone() };
+        ui.painter().text(r.left_center() + vec2(44.0, -7.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), theme::TEXT);
+        ui.painter().text(r.left_center() + vec2(44.0, 9.0), egui::Align2::LEFT_CENTER, fmt_dur(m.duration), egui::FontId::proportional(10.0), theme::TEXT_FAINT);
+        let pr = Rect::from_center_size(r.right_center() - vec2(20.0, 0.0), vec2(22.0, 22.0));
+        ui.painter().rect_filled(pr, 11.0, if resp.hovered() { theme::ACCENT } else { theme::BUTTON });
+        icons::draw(ui.painter(), pr.shrink(6.0), "plus", if resp.hovered() { theme::ON_ACCENT } else { theme::TEXT });
+        if resp.clicked() || resp.double_clicked() {
+            add_audio_from(app, &m);
+        }
+        if resp.drag_started() && m.kind == MediaKind::Audio {
+            app.media_drag = Some(m.id);
+        }
+        ui.add_space(4.0);
+    }
+}
+
+fn add_audio_from(app: &mut App, m: &Media) {
+    if m.kind == MediaKind::Audio {
+        app.add_media_to_timeline(m.id, Some(app.playhead), None);
+    } else {
+        // a video's sound alone on an audio track
+        app.checkpoint();
+        let id = app.project.id();
+        let mut c = Clip::new(id, app.playhead, m.duration, Content::Media { media: m.id });
+        c.tf = Transform::default();
+        let ti = app.project.track_with_room(TrackKind::Audio, c.start, c.end());
+        app.project.tracks[ti].clips.push(c);
+        app.selected = Some(id);
+    }
+}
+
+fn text_tab(app: &mut App, ui: &mut egui::Ui) {
+    if app.left_sub == 2 {
+        captions_tab(app, ui);
+        return;
+    }
+    let presets: Vec<(&str, TextStyle)> = if app.left_sub == 0 {
+        vec![("Default text", TextStyle::default())]
+    } else {
+        vec![
+            ("Bold title", TextStyle { text: "Bold title".into(), size: 26, bold: true, ..Default::default() }),
+            ("Outlined", TextStyle { text: "Outlined".into(), size: 20, outline: true, bold: true, ..Default::default() }),
+            ("Caption", TextStyle { text: "Caption".into(), size: 11, color: [255, 230, 80, 255], outline: true, ..Default::default() }),
+            ("Soft", TextStyle { text: "Soft".into(), size: 18, color: [255, 190, 210, 255], ..Default::default() }),
+            ("Mint", TextStyle { text: "Mint".into(), size: 18, color: [120, 240, 210, 255], bold: true, ..Default::default() }),
+            ("Dark", TextStyle { text: "Dark".into(), size: 18, color: [30, 30, 30, 255], bold: true, ..Default::default() }),
+        ]
+    };
+    let (cols, w) = grid(ui, 104.0);
+    for chunk in presets.chunks(cols) {
+        ui.horizontal(|ui| {
+            for (name, style) in chunk {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, w * 0.62), Sense::click());
+                ui.painter().rect_filled(r, 6.0, if resp.hovered() { theme::CARD_HOVER } else { theme::CARD });
+                let c = style.color;
+                let col = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
+                let font = if style.bold { egui::FontId::new(15.0, egui::FontFamily::Proportional) } else { egui::FontId::proportional(14.0) };
+                if style.outline {
+                    for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
+                        ui.painter().text(r.center() + d, egui::Align2::CENTER_CENTER, *name, font.clone(), Color32::BLACK);
+                    }
+                }
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *name, font, col);
+                if resp.hovered() {
+                    ui.painter().rect_stroke(r, 6.0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Inside);
+                }
+                if resp.on_hover_text("Add at the playhead").clicked() {
+                    app.add_item(Content::Text(style.clone()), TrackKind::Text);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+const STICKER_COLORS: [[u8; 4]; 4] = [[255, 214, 74, 255], [255, 92, 120, 255], [90, 200, 255, 255], [255, 255, 255, 255]];
+
+fn sticker_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let (cols, w) = grid(ui, 64.0);
+    let mut items = vec![];
+    for col in STICKER_COLORS {
+        for s in StickerShape::ALL {
+            items.push((s, col));
+        }
+    }
+    for chunk in items.chunks(cols) {
+        ui.horizontal(|ui| {
+            for (shape, col) in chunk {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, w), Sense::click());
+                ui.painter().rect_filled(r, 6.0, if resp.hovered() { theme::CARD_HOVER } else { theme::CARD });
+                let name = format!("stk{:?}{:?}", shape, col);
+                let (s, c) = (*shape, *col);
+                let tex = app.ui_texture(ctx, &name, || raster::sticker_picture(s, c, 96));
+                ui.painter().image(tex, r.shrink(8.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                if resp.on_hover_text(shape.name()).clicked() {
+                    app.add_item(Content::Sticker { shape: *shape, color: *col }, TrackKind::Sticker);
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+}
+
+fn effects_tab(app: &mut App, ui: &mut egui::Ui) {
+    let (cols, w) = grid(ui, 104.0);
+    let list = EffectKind::ALL;
+    for chunk in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            for k in chunk {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, w * 0.7), Sense::click());
+                let pr = Rect::from_min_size(r.min, vec2(w, w * 0.7 - 18.0));
+                ui.painter().rect_filled(pr, 6.0, theme::TRACK_EFFECT);
+                match k {
+                    EffectKind::Vignette => {
+                        ui.painter().circle_filled(pr.center(), pr.height() * 0.32, Color32::from_rgb(0xb0, 0x90, 0xc0));
+                    }
+                    EffectKind::Flash => {
+                        ui.painter().rect_filled(pr.shrink(10.0), 4.0, Color32::from_white_alpha(200));
+                    }
+                    EffectKind::Mono => {
+                        ui.painter().rect_filled(pr.shrink(10.0), 4.0, Color32::from_gray(150));
+                    }
+                }
+                ui.painter().text(pos2(r.left() + 2.0, r.bottom() - 8.0), egui::Align2::LEFT_CENTER, k.name(), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+                if resp.hovered() {
+                    ui.painter().rect_stroke(pr, 6.0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Inside);
+                }
+                if resp.on_hover_text("Add at the playhead").clicked() {
+                    app.add_item(Content::Effect { kind: *k, intensity: 70.0 }, TrackKind::Effect);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+fn transitions_tab(app: &mut App, ui: &mut egui::Ui) {
+    ui.label(RichText::new("Goes on the join nearest the playhead (or the selected clip's start).").size(11.0).color(theme::TEXT_FAINT));
+    ui.add_space(4.0);
+    let (cols, w) = grid(ui, 104.0);
+    let list = [TransitionKind::Dissolve, TransitionKind::BlackFade];
+    for chunk in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            for k in chunk {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, w * 0.7), Sense::click());
+                let pr = Rect::from_min_size(r.min, vec2(w, w * 0.7 - 18.0));
+                ui.painter().rect_filled(pr, 6.0, theme::CARD);
+                let a = Rect::from_min_max(pr.min + vec2(10.0, 10.0), pos2(pr.center().x + 6.0, pr.bottom() - 10.0));
+                let b = Rect::from_min_max(pos2(pr.center().x - 6.0, pr.top() + 10.0), pr.max - vec2(10.0, 10.0));
+                ui.painter().rect_filled(a, 3.0, theme::TRACK_BLUE);
+                let bc = if *k == TransitionKind::Dissolve { theme::ACCENT.linear_multiply(0.6) } else { Color32::BLACK };
+                ui.painter().rect_filled(b, 3.0, bc);
+                ui.painter().text(pos2(r.left() + 2.0, r.bottom() - 8.0), egui::Align2::LEFT_CENTER, k.name(), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+                if resp.hovered() {
+                    ui.painter().rect_stroke(pr, 6.0, Stroke::new(1.5, theme::ACCENT), StrokeKind::Inside);
+                }
+                if resp.clicked() {
+                    app.apply_transition(*k);
+                }
+            }
+        });
+    }
+}
+
+fn filters_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let sel_visual = app.selected.and_then(|s| app.project.clip(s)).and_then(|c| c.media_id()).and_then(|m| app.project.media(m)).map(|m| m.kind != MediaKind::Audio).unwrap_or(false);
+    ui.label(RichText::new(if sel_visual { "Click a filter to apply it to the selected clip." } else { "Select a video or photo clip first." }).size(11.0).color(theme::TEXT_FAINT));
+    ui.add_space(4.0);
+    let (cols, w) = grid(ui, 90.0);
+    let mut list: Vec<Option<FilterKind>> = vec![None];
+    list.extend(FilterKind::ALL.iter().map(|k| Some(*k)));
+    for chunk in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            for k in chunk {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, w * 0.56 + 18.0), Sense::click());
+                let pr = Rect::from_min_size(r.min, vec2(w, w * 0.56));
+                let kk = *k;
+                let tex = app.ui_texture(ctx, &format!("filter{:?}", k), || {
+                    let mut img = raster::sample_picture(0, 160, 90);
+                    if let Some(f) = kk {
+                        raster::apply_adjust(&mut img, &f.adjust());
+                    }
+                    img
+                });
+                ui.painter().image(tex, pr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let current = app.selected.and_then(|s| app.project.clip(s)).map(|c| c.filter.map(|f| f.kind) == *k).unwrap_or(false);
+                if current && sel_visual {
+                    ui.painter().rect_stroke(pr, 4.0, Stroke::new(2.0, theme::ACCENT), StrokeKind::Inside);
+                } else if resp.hovered() {
+                    ui.painter().rect_stroke(pr, 4.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+                }
+                ui.painter().text(pos2(r.left() + 2.0, r.bottom() - 8.0), egui::Align2::LEFT_CENTER, k.map(|k| k.name()).unwrap_or("None"), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+                if resp.clicked() && sel_visual {
+                    let kk = *k;
+                    app.modify_selected(|c| c.filter = kk.map(|kind| FilterSel { kind, intensity: 100.0 }));
+                    app.insp_tab = 2;
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+}
+
+fn adjust_tab(app: &mut App, ui: &mut egui::Ui) {
+    let sel_visual = app.selected.and_then(|s| app.project.clip(s)).and_then(|c| c.media_id()).and_then(|m| app.project.media(m)).map(|m| m.kind != MediaKind::Audio).unwrap_or(false);
+    if sel_visual {
+        ui.label(RichText::new("Brightness, contrast, saturation and temperature of the selected clip:").size(11.0).color(theme::TEXT_FAINT));
+        ui.add_space(6.0);
+        adjust_controls(app, ui);
+    } else {
+        ui.label(RichText::new("Select a video or photo clip on the timeline to adjust its colours.").size(11.0).color(theme::TEXT_FAINT));
+    }
+}
+
+// ---------------- inspector ----------------
+
+fn slider_row(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, decimals: usize) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(label).size(12.0).color(theme::TEXT_DIM)));
+        let r = ui.add(egui::Slider::new(v, range).suffix(suffix).fixed_decimals(decimals));
+        r
+    })
+    .inner
+}
+
+/// Edits on the selected clip: keep one undo step per gesture.
+fn edit_clip(app: &mut App, ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui, &mut Clip, &Project) -> bool) {
+    let Some(id) = app.selected else { return };
+    let Some(mut c) = app.project.clip(id).cloned() else { return };
+    let before = c.clone();
+    let changed = f(ui, &mut c, &app.project);
+    let interacting = ui.ctx().input(|i| i.pointer.any_down()) || ui.ctx().wants_keyboard_input();
+    if changed || c != before {
+        app.begin_gesture();
+        let speed_changed = (c.speed - before.speed).abs() > 1e-9;
+        if let Some(t) = app.project.clip_mut(id) {
+            *t = c.clone();
+            if speed_changed {
+                t.speed = before.speed;
+            }
+        }
+        if speed_changed {
+            app.project.set_speed(id, c.speed);
+        }
+        app.project.pack_main();
+    }
+    if !interacting {
+        app.end_gesture();
+    }
+}
+
+fn adjust_controls(app: &mut App, ui: &mut egui::Ui) {
+    edit_clip(app, ui, |ui, c, _| {
+        let mut ch = false;
+        section(ui, "Filter");
+        let mut fk = c.filter.map(|f| f.kind);
+        egui::ComboBox::from_id_salt("filterkind").selected_text(fk.map(|f| f.name()).unwrap_or("None")).show_ui(ui, |ui| {
+            ch |= ui.selectable_value(&mut fk, None, "None").changed();
+            for k in FilterKind::ALL {
+                ch |= ui.selectable_value(&mut fk, Some(k), k.name()).changed();
+            }
+        });
+        if ch {
+            c.filter = fk.map(|kind| FilterSel { kind, intensity: c.filter.map(|f| f.intensity).unwrap_or(100.0) });
+        }
+        if let Some(f) = c.filter.as_mut() {
+            slider_row(ui, "Strength", &mut f.intensity, 0.0..=100.0, "", 0);
+        }
+        section(ui, "Adjust");
+        slider_row(ui, "Brightness", &mut c.adjust.brightness, -50.0..=50.0, "", 0);
+        slider_row(ui, "Contrast", &mut c.adjust.contrast, -50.0..=50.0, "", 0);
+        slider_row(ui, "Saturation", &mut c.adjust.saturation, -50.0..=50.0, "", 0);
+        slider_row(ui, "Temperature", &mut c.adjust.temperature, -50.0..=50.0, "", 0);
+        if ui.button("Reset").clicked() {
+            c.adjust = Adjust::default();
+            c.filter = None;
+        }
+        false
+    });
+}
+
+fn inspector_tabs(app: &mut App, ui: &mut egui::Ui, tabs: &[&str]) {
+    if app.insp_tab >= tabs.len() {
+        app.insp_tab = 0;
+    }
+    let r = ui.max_rect();
+    let bar = Rect::from_min_size(r.min, vec2(r.width(), 36.0));
+    ui.painter().rect_filled(bar, 0.0, theme::PANEL_HEAD);
+    let mut x = bar.left() + 12.0;
+    for (i, t) in tabs.iter().enumerate() {
+        let g = ui.fonts(|f| f.layout_no_wrap(t.to_string(), egui::FontId::proportional(13.0), Color32::WHITE));
+        let tr = Rect::from_min_size(pos2(x - 6.0, bar.top()), vec2(g.size().x + 12.0, 36.0));
+        let resp = ui.interact(tr, ui.id().with(("itab", i)), Sense::click());
+        let active = app.insp_tab == i;
+        let col = if active { theme::TEXT_STRONG } else if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+        ui.painter().galley(pos2(x, bar.center().y - g.size().y / 2.0), g.clone(), col);
+        if active {
+            ui.painter().rect_filled(Rect::from_min_size(pos2(x, bar.bottom() - 2.0), vec2(g.size().x, 2.0)), 1.0, theme::ACCENT);
+        }
+        if resp.clicked() {
+            app.insp_tab = i;
+        }
+        x += g.size().x + 22.0;
+    }
+    ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, theme::LINE));
+    ui.add_space(40.0);
+}
+
+pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
+    egui::SidePanel::right("cl_inspector")
+        .resizable(true)
+        .default_width(320.0)
+        .min_width(250.0)
+        .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
+        .show_inside(ui, |ui| {
+            let sel = app.selected.and_then(|s| app.project.clip(s).cloned());
+            let kind = sel.as_ref().map(|c| {
+                let mk = c.media_id().and_then(|m| app.project.media(m)).map(|m| m.kind);
+                let tk = app.project.track_of(c.id).map(|t| t.kind).unwrap_or(TrackKind::Main);
+                (mk, tk)
+            });
+            let Some(c) = sel else {
+                inspector_tabs(app, ui, &["Details"]);
+                body(ui, |ui| project_details(app, ui));
+                return;
+            };
+            match (&c.content, kind) {
+                (Content::Media { .. }, Some((Some(MediaKind::Audio), _))) | (Content::Media { .. }, Some((_, TrackKind::Audio))) => {
+                    inspector_tabs(app, ui, &["Basic", "Speed"]);
+                    body(ui, |ui| match app.insp_tab {
+                        0 => audio_basic(app, ui),
+                        _ => speed_panel(app, ui),
+                    });
+                }
+                (Content::Media { .. }, k) => {
+                    let mk = k.and_then(|k| k.0);
+                    let is_video = mk == Some(MediaKind::Video) && c.freeze.is_none();
+                    let tabs: Vec<&str> = if is_video { vec!["Video", "Audio", "Speed", "Adjust", "Transition"] } else { vec!["Video", "Adjust", "Transition"] };
+                    inspector_tabs(app, ui, &tabs);
+                    let tab = tabs[app.insp_tab.min(tabs.len() - 1)];
+                    body(ui, |ui| match tab {
+                        "Video" => transform_panel(app, ui, true),
+                        "Audio" => audio_basic(app, ui),
+                        "Speed" => speed_panel(app, ui),
+                        "Adjust" => adjust_controls(app, ui),
+                        _ => transition_panel(app, ui),
+                    });
+                }
+                (Content::Text(_), _) => {
+                    inspector_tabs(app, ui, &["Text", "Basic"]);
+                    body(ui, |ui| match app.insp_tab {
+                        0 => text_panel(app, ui),
+                        _ => transform_panel(app, ui, false),
+                    });
+                }
+                (Content::Sticker { .. }, _) => {
+                    inspector_tabs(app, ui, &["Sticker"]);
+                    body(ui, |ui| {
+                        sticker_panel(app, ui);
+                        transform_panel(app, ui, false);
+                    });
+                }
+                (Content::Effect { .. }, _) => {
+                    inspector_tabs(app, ui, &["Effect"]);
+                    body(ui, |ui| effect_panel(app, ui));
+                }
+            }
+        });
+}
+
+fn body(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            f(ui);
+        });
+    });
+}
+
+fn project_details(app: &mut App, ui: &mut egui::Ui) {
+    section(ui, "Project");
+    let mut name = app.project.name.clone();
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Name").size(12.0).color(theme::TEXT_DIM)));
+        if ui.text_edit_singleline(&mut name).changed() {
+            app.project.name = name.clone();
+            app.export.settings.name = name.clone();
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Ratio").size(12.0).color(theme::TEXT_DIM)));
+        let cur = app.project.ratio;
+        egui::ComboBox::from_id_salt("ratio2").selected_text(RATIOS[cur].0).show_ui(ui, |ui| {
+            for (i, (n, _)) in RATIOS.iter().enumerate() {
+                if ui.selectable_label(cur == i, *n).clicked() && cur != i {
+                    app.checkpoint();
+                    app.project.ratio = i;
+                    app.item_tex.clear();
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Background").size(12.0).color(theme::TEXT_DIM)));
+        let mut c = app.project.background;
+        if ui.color_edit_button_srgb(&mut c).changed() {
+            app.begin_gesture();
+            app.project.background = c;
+        }
+        if !ui.ctx().input(|i| i.pointer.any_down()) {
+            app.end_gesture();
+        }
+    });
+    let mut mag = app.project.main_magnet;
+    if ui.checkbox(&mut mag, "Main track magnet (no gaps on the main track)").changed() {
+        app.checkpoint();
+        app.project.main_magnet = mag;
+        app.project.pack_main();
+    }
+    ui.checkbox(&mut app.snapping, "Auto snapping");
+    section(ui, "Information");
+    let info = [
+        ("Length", timecode(app.project.duration())),
+        ("Media", format!("{}", app.project.media.len())),
+        ("Tracks", format!("{}", app.project.tracks.len())),
+        ("Clips", format!("{}", app.project.tracks.iter().map(|t| t.clips.len()).sum::<usize>())),
+    ];
+    for (k, v) in info {
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 20.0], egui::Label::new(RichText::new(k).size(12.0).color(theme::TEXT_DIM)));
+            ui.label(RichText::new(v).size(12.0));
+        });
+    }
+    ui.add_space(10.0);
+    ui.label(RichText::new("Select a clip on the timeline to edit it.").size(11.0).color(theme::TEXT_FAINT));
+}
+
+fn transform_panel(app: &mut App, ui: &mut egui::Ui, media: bool) {
+    edit_clip(app, ui, |ui, c, p| {
+        if media {
+            if let Some(m) = c.media_id().and_then(|id| p.media(id)) {
+                ui.add_space(4.0);
+                ui.label(RichText::new(&m.name).size(11.0).color(theme::TEXT_FAINT));
+            }
+        }
+        section(ui, "Transform");
+        let mut scale = c.tf.scale * 100.0;
+        if slider_row(ui, "Scale", &mut scale, 10.0..=400.0, "%", 0).changed() {
+            c.tf.scale = scale / 100.0;
+        }
+        let mut sw = c.tf.sx * 100.0;
+        let mut sh = c.tf.sy * 100.0;
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Stretch").size(12.0).color(theme::TEXT_DIM)));
+            ui.label(RichText::new("W").size(11.0).color(theme::TEXT_FAINT));
+            if ui.add(egui::DragValue::new(&mut sw).speed(0.5).range(2.0..=2000.0).suffix("%").fixed_decimals(0)).changed() {
+                c.tf.sx = sw / 100.0;
+            }
+            ui.label(RichText::new("H").size(11.0).color(theme::TEXT_FAINT));
+            if ui.add(egui::DragValue::new(&mut sh).speed(0.5).range(2.0..=2000.0).suffix("%").fixed_decimals(0)).changed() {
+                c.tf.sy = sh / 100.0;
+            }
+        })
+        .response
+        .on_hover_text("Drag a corner in the player to resize; hold Shift to keep proportions");
+        let mut x = c.tf.x * 100.0 + 0.0;
+        let mut y = -c.tf.y * 100.0 + 0.0;
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Position").size(12.0).color(theme::TEXT_DIM)));
+            ui.label(RichText::new("X").size(11.0).color(theme::TEXT_FAINT));
+            if ui.add(egui::DragValue::new(&mut x).speed(0.5).range(-200.0..=200.0).fixed_decimals(0)).changed() {
+                c.tf.x = x / 100.0;
+            }
+            ui.label(RichText::new("Y").size(11.0).color(theme::TEXT_FAINT));
+            if ui.add(egui::DragValue::new(&mut y).speed(0.5).range(-200.0..=200.0).fixed_decimals(0)).changed() {
+                c.tf.y = -y / 100.0;
+            }
+        });
+        slider_row(ui, "Rotate", &mut c.tf.rotation, -180.0..=180.0, "°", 0);
+        let mut op = c.tf.opacity * 100.0;
+        if slider_row(ui, "Opacity", &mut op, 0.0..=100.0, "%", 0).changed() {
+            c.tf.opacity = op / 100.0;
+        }
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Mirror").size(12.0).color(theme::TEXT_DIM)));
+            ui.checkbox(&mut c.tf.mirror, "");
+        });
+        if ui.button("Reset transform").clicked() {
+            c.tf = Transform::default();
+        }
+        false
+    });
+}
+
+fn audio_basic(app: &mut App, ui: &mut egui::Ui) {
+    edit_clip(app, ui, |ui, c, p| {
+        let has = c.media_id().and_then(|id| p.media(id)).map(|m| m.has_audio).unwrap_or(false);
+        section(ui, "Sound");
+        if !has {
+            ui.label(RichText::new("This clip has no sound.").size(11.0).color(theme::TEXT_FAINT));
+            return false;
+        }
+        ui.checkbox(&mut c.muted, "Mute this clip");
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Volume").size(12.0).color(theme::TEXT_DIM)));
+            ui.add(egui::Slider::new(&mut c.volume_db, VOLUME_MIN_DB..=VOLUME_MAX_DB).suffix(" dB").step_by(0.1).fixed_decimals(1));
+        });
+        let max = (c.dur / 2.0) as f32;
+        let mut fi = c.fade_in as f32;
+        let mut fo = c.fade_out as f32;
+        if slider_row(ui, "Fade in", &mut fi, 0.0..=max.max(0.1), "s", 1).changed() {
+            c.fade_in = fi as f64;
+        }
+        if slider_row(ui, "Fade out", &mut fo, 0.0..=max.max(0.1), "s", 1).changed() {
+            c.fade_out = fo as f64;
+        }
+        false
+    });
+}
+
+fn speed_panel(app: &mut App, ui: &mut egui::Ui) {
+    edit_clip(app, ui, |ui, c, _| {
+        section(ui, "Speed");
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Speed").size(12.0).color(theme::TEXT_DIM)));
+            ui.add(egui::Slider::new(&mut c.speed, SPEED_MIN..=SPEED_MAX).logarithmic(true).suffix("x").fixed_decimals(1));
+        });
+        ui.horizontal_wrapped(|ui| {
+            for s in [0.1, 0.2, 0.5, 1.0, 1.5, 2.0, 5.0, 10.0] {
+                if ui.selectable_label((c.speed - s).abs() < 1e-6, format!("{s}x")).clicked() {
+                    c.speed = s;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let src = c.src_len();
+        ui.label(RichText::new(format!("Length: {:.1}s → {:.1}s", src, src / c.speed)).size(11.0).color(theme::TEXT_FAINT));
+        ui.label(RichText::new("Pitch is kept when the speed changes.").size(11.0).color(theme::TEXT_FAINT));
+        false
+    });
+}
+
+fn transition_panel(app: &mut App, ui: &mut egui::Ui) {
+    let Some(id) = app.selected else { return };
+    let first = app.project.tracks[0].clips.first().map(|c| c.id) == Some(id);
+    let on_main = app.project.track_of(id).map(|t| t.kind == TrackKind::Main).unwrap_or(false);
+    if !on_main || first {
+        section(ui, "Transition");
+        ui.label(RichText::new("Transitions go between two clips on the main track. Select the second clip of the pair.").size(11.0).color(theme::TEXT_FAINT));
+        return;
+    }
+    edit_clip(app, ui, |ui, c, _| {
+        section(ui, "Transition into this clip");
+        let mut kind = c.transition_in.map(|t| t.kind);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut kind, None, "None");
+            ui.selectable_value(&mut kind, Some(TransitionKind::Dissolve), "Dissolve");
+            ui.selectable_value(&mut kind, Some(TransitionKind::BlackFade), "Black fade");
+        });
+        let d = c.transition_in.map(|t| t.duration).unwrap_or(TRANSITION_DEFAULT);
+        c.transition_in = kind.map(|k| Transition { kind: k, duration: d });
+        if let Some(t) = c.transition_in.as_mut() {
+            let mut dd = t.duration as f32;
+            if slider_row(ui, "Duration", &mut dd, 0.1..=(c.dur as f32 / 2.0).max(0.2), "s", 1).changed() {
+                t.duration = dd as f64;
+            }
+        }
+        false
+    });
+}
+
+fn text_panel(app: &mut App, ui: &mut egui::Ui) {
+    let mut open_captions = false;
+    edit_clip(app, ui, |ui, c, _| {
+        let Content::Text(s) = &mut c.content else { return false };
+        section(ui, if s.caption { "Caption" } else { "Text" });
+        ui.add(egui::TextEdit::multiline(&mut s.text).desired_rows(3).desired_width(f32::INFINITY));
+        section(ui, "Style");
+        style_rows(ui, s, "text");
+        if s.caption {
+            ui.add_space(8.0);
+            ui.label(RichText::new("This only changes this caption.").size(11.0).color(theme::TEXT_FAINT));
+            if ui.button("Change all captions…").clicked() {
+                open_captions = true;
+            }
+        }
+        false
+    });
+    if open_captions {
+        app.left_tab = LeftTab::Text;
+        app.left_sub = 2;
+    }
+}
+
+/// Font, size, colour, bold, outline and background rows for a text style.
+fn style_rows(ui: &mut egui::Ui, s: &mut TextStyle, id: &str) {
+    // fit the sliders into narrow panels (label 86 px + number box)
+    let w = (ui.available_width() - 86.0 - 74.0).clamp(60.0, 150.0);
+    ui.spacing_mut().slider_width = w;
+    font_row(ui, &mut s.font, id);
+    let mut size = s.size as f32;
+    if slider_row(ui, "Font size", &mut size, 4.0..=100.0, "", 0).changed() {
+        s.size = size as u32;
+    }
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Colour").size(12.0).color(theme::TEXT_DIM)));
+        let mut col = [s.color[0], s.color[1], s.color[2]];
+        if ui.color_edit_button_srgb(&mut col).changed() {
+            s.color = [col[0], col[1], col[2], s.color[3]];
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Bold").size(12.0).color(theme::TEXT_DIM)));
+        ui.checkbox(&mut s.bold, "");
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Outline").size(12.0).color(theme::TEXT_DIM)));
+        ui.checkbox(&mut s.outline, "");
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Background").size(12.0).color(theme::TEXT_DIM)));
+        ui.checkbox(&mut s.background, "").on_hover_text("Dark box behind the text");
+    });
+}
+
+/// Choose a font: the common ones on this computer, or any font file.
+fn font_row(ui: &mut egui::Ui, font: &mut String, id: &str) {
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Font").size(12.0).color(theme::TEXT_DIM)));
+        let mut pick_file = false;
+        egui::ComboBox::from_id_salt(("font", id)).width((ui.available_width() - 8.0).clamp(80.0, 150.0)).selected_text(raster::font_label(font)).show_ui(ui, |ui| {
+            for n in raster::available_fonts() {
+                let val = if n == "Default" { "" } else { n };
+                if ui.selectable_label(font.as_str() == val, n).clicked() {
+                    *font = val.to_string();
+                }
+            }
+            ui.separator();
+            if ui.button("Font file…").clicked() {
+                pick_file = true;
+            }
+        });
+        if pick_file {
+            if let Some(p) = rfd::FileDialog::new().set_title("Choose a font").add_filter("Fonts", &["ttf", "otf", "ttc"]).pick_file() {
+                *font = p.to_string_lossy().to_string();
+            }
+        }
+    });
+}
+
+/// Text → Auto captions: make captions from speech, restyle them all, and edit each line.
+fn captions_tab(app: &mut App, ui: &mut egui::Ui) {
+    use crate::cutline::captions::{missing, LANGUAGES, MODELS};
+    section(ui, "Auto captions");
+    ui.label(RichText::new("Turns what is said in the video into captions on the timeline. Speech is recognised on this computer.").size(11.0).color(theme::TEXT_DIM));
+    ui.add_space(4.0);
+    let running = app.captions.running.is_some();
+    ui.add_enabled_ui(!running, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new("Language").size(12.0).color(theme::TEXT_DIM)));
+            egui::ComboBox::from_id_salt("cap_lang").width(140.0).selected_text(LANGUAGES[app.captions.language].0).show_ui(ui, |ui| {
+                for (i, (n, _)) in LANGUAGES.iter().enumerate() {
+                    ui.selectable_value(&mut app.captions.language, i, *n);
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new("Accuracy").size(12.0).color(theme::TEXT_DIM)));
+            egui::ComboBox::from_id_salt("cap_q").width(140.0).selected_text(MODELS[app.captions.quality].0).show_ui(ui, |ui| {
+                for (i, (n, _, _)) in MODELS.iter().enumerate() {
+                    ui.selectable_value(&mut app.captions.quality, i, *n);
+                }
+            });
+        });
+        if app.captions.language == 1 && app.captions.quality < 2 {
+            ui.label(RichText::new("Tip: \"Best\" understands Icelandic much better.").size(11.0).color(theme::TEXT_FAINT));
+        }
+    });
+    let need = missing(&app.data_dir, app.captions.quality);
+    if !need.is_empty() && !running {
+        ui.label(RichText::new(format!("The first time, this downloads {}.", need.join(" and "))).size(11.0).color(theme::TEXT_FAINT));
+    }
+    let target = match app.selected.and_then(|s| app.project.clip(s)) {
+        Some(c) if c.media_id().and_then(|m| app.project.media(m)).map(|m| m.has_audio).unwrap_or(false) => "the selected clip",
+        _ => "the whole timeline",
+    };
+    ui.add_space(4.0);
+    if running {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(&app.captions.status).size(12.0));
+        });
+        ui.add(egui::ProgressBar::new(app.captions.progress).desired_width(ui.available_width()).show_percentage());
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    } else if accent_button(ui, "Create captions", vec2(ui.available_width().min(220.0), 30.0)).on_hover_text(format!("Listen to {target}")).clicked() {
+        app.start_captions();
+    } else {
+        ui.label(RichText::new(format!("Listens to {target}.")).size(11.0).color(theme::TEXT_FAINT));
+    }
+    if let Some(e) = &app.captions.error {
+        ui.label(RichText::new(e).size(11.0).color(theme::DANGER));
+    }
+
+    let ids = app.caption_ids();
+    if ids.is_empty() {
+        return;
+    }
+    // ---- the look of all captions ----
+    section(ui, "Style of all captions");
+    let (mut style, tf) = app.caption_template();
+    let before = style.clone();
+    let mut y = tf.y;
+    style_rows(ui, &mut style, "captions");
+    let mut pos = ((0.5 - y) * 100.0).clamp(0.0, 100.0);
+    if slider_row(ui, "Height", &mut pos, 0.0..=100.0, "%", 0).on_hover_text("0% = bottom edge, 100% = top edge").changed() {
+        y = 0.5 - pos / 100.0;
+    }
+    if style != before || (y - tf.y).abs() > 1e-6 {
+        app.begin_gesture();
+        style.caption = true;
+        app.restyle_captions(&style, y);
+    }
+    if !ui.ctx().input(|i| i.pointer.any_down()) && !ui.ctx().wants_keyboard_input() {
+        app.end_gesture();
+    }
+
+    // ---- every line, to rewrite ----
+    section(ui, &format!("Captions ({})", ids.len()));
+    ui.label(RichText::new("Click a time to jump there. Type to fix the words.").size(11.0).color(theme::TEXT_FAINT));
+    let mut remove = None;
+    for id in ids {
+        let Some(c) = app.project.clip(id).cloned() else { continue };
+        let Content::Text(s) = &c.content else { continue };
+        let mut text = s.text.clone();
+        let selected = app.selected == Some(id);
+        ui.horizontal(|ui| {
+            let t = timecode(c.start);
+            let short = t.get(3..11).unwrap_or(&t).to_string();
+            let tr = ui.add(egui::Button::new(RichText::new(short).size(10.5).monospace().color(if selected { theme::ACCENT } else { theme::TEXT_DIM })).frame(false));
+            if tr.on_hover_text("Go to this caption").clicked() {
+                app.seek(c.start + 0.01);
+                app.selected = Some(id);
+                app.insp_tab = 0;
+            }
+            let w = (ui.available_width() - 26.0).max(60.0);
+            let r = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(1).desired_width(w).font(egui::FontId::proportional(12.0)));
+            if r.gained_focus() {
+                app.selected = Some(id);
+                app.seek(c.start + 0.01);
+            }
+            if ui.add(egui::Button::new(RichText::new("×").size(15.0)).frame(false)).on_hover_text("Remove this caption").clicked() {
+                remove = Some(id);
+            }
+        });
+        if text != s.text {
+            app.begin_gesture();
+            if let Some(Content::Text(t)) = app.project.clip_mut(id).map(|c| &mut c.content) {
+                t.text = text;
+            }
+        }
+    }
+    if let Some(id) = remove {
+        app.selected = Some(id);
+        app.delete_selected();
+    }
+    ui.add_space(8.0);
+    if ui.button("Remove all captions").clicked() {
+        app.remove_captions();
+    }
+    ui.add_space(12.0);
+}
+
+fn sticker_panel(app: &mut App, ui: &mut egui::Ui) {
+    edit_clip(app, ui, |ui, c, _| {
+        let Content::Sticker { shape, color } = &mut c.content else { return false };
+        section(ui, "Sticker");
+        egui::ComboBox::from_id_salt("shape").selected_text(shape.name()).show_ui(ui, |ui| {
+            for s in StickerShape::ALL {
+                ui.selectable_value(shape, s, s.name());
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Colour").size(12.0).color(theme::TEXT_DIM)));
+            let mut col = [color[0], color[1], color[2]];
+            if ui.color_edit_button_srgb(&mut col).changed() {
+                *color = [col[0], col[1], col[2], 255];
+            }
+        });
+        false
+    });
+}
+
+fn effect_panel(app: &mut App, ui: &mut egui::Ui) {
+    edit_clip(app, ui, |ui, c, _| {
+        let Content::Effect { kind, intensity } = &mut c.content else { return false };
+        section(ui, "Effect");
+        egui::ComboBox::from_id_salt("effk").selected_text(kind.name()).show_ui(ui, |ui| {
+            for k in EffectKind::ALL {
+                ui.selectable_value(kind, k, k.name());
+            }
+        });
+        slider_row(ui, "Strength", intensity, 0.0..=100.0, "", 0);
+        ui.label(RichText::new("Effects change everything under them while they're on the timeline.").size(11.0).color(theme::TEXT_FAINT));
+        false
+    });
+}
+
+// ---------------- export ----------------
+
+pub fn export_window(app: &mut App, ctx: &egui::Context) {
+    if !app.export.open {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("Export")
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .default_width(440.0)
+        .show(ctx, |ui| {
+            let running = app.export.running.is_some();
+            ui.add_enabled_ui(!running, |ui| {
+                let s = &mut app.export.settings;
+                egui::Grid::new("exp").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+                    ui.label(RichText::new("Name").color(theme::TEXT_DIM));
+                    ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(260.0));
+                    ui.end_row();
+                    ui.label(RichText::new("Export to").color(theme::TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        let f = s.folder.to_string_lossy().to_string();
+                        let short = if f.chars().count() > 30 { format!("…{}", f.chars().rev().take(28).collect::<Vec<_>>().into_iter().rev().collect::<String>()) } else { f };
+                        ui.label(RichText::new(short).size(11.0));
+                        if ui.button("Browse").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().set_directory(&s.folder).pick_folder() {
+                                s.folder = d;
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Resolution").color(theme::TEXT_DIM));
+                    egui::ComboBox::from_id_salt("res").selected_text(res_name(s.resolution)).show_ui(ui, |ui| {
+                        for r in [480, 720, 1080, 1440, 2160] {
+                            ui.selectable_value(&mut s.resolution, r, res_name(r));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Bit rate").color(theme::TEXT_DIM));
+                    egui::ComboBox::from_id_salt("q").selected_text(["Lower", "Recommended", "Higher"][s.quality as usize]).show_ui(ui, |ui| {
+                        for (i, n) in ["Lower", "Recommended", "Higher"].iter().enumerate() {
+                            ui.selectable_value(&mut s.quality, i as u8, *n);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Codec").color(theme::TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut s.hevc, false, "H.264");
+                        ui.selectable_value(&mut s.hevc, true, "HEVC");
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Format").color(theme::TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut s.mov, false, "mp4");
+                        ui.selectable_value(&mut s.mov, true, "mov");
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Frame rate").color(theme::TEXT_DIM));
+                    egui::ComboBox::from_id_salt("fps").selected_text(format!("{}fps", s.fps)).show_ui(ui, |ui| {
+                        for f in [24, 25, 30, 50, 60] {
+                            ui.selectable_value(&mut s.fps, f, format!("{f}fps"));
+                        }
+                    });
+                    ui.end_row();
+                });
+            });
+            ui.add_space(8.0);
+            let (w, h) = crate::cutline::export::canvas_size(app.project.aspect(), app.export.settings.resolution);
+            ui.label(RichText::new(format!("{w}×{h} · {}", timecode(app.project.duration()))).size(11.0).color(theme::TEXT_FAINT));
+            if !app.ffmpeg_ok {
+                ui.label(RichText::new("FFmpeg isn't installed on this computer, so videos can't be written.").color(theme::DANGER));
+            }
+            ui.add_space(6.0);
+            if running {
+                ui.add(egui::ProgressBar::new(app.export.progress).show_percentage().fill(theme::ACCENT));
+            }
+            match &app.export.result {
+                Some(Ok(p)) => {
+                    ui.label(RichText::new("Export finished").color(theme::ACCENT));
+                    ui.label(RichText::new(p.to_string_lossy()).size(11.0));
+                    let p = p.clone();
+                    if ui.button("Show in folder").clicked() {
+                        #[cfg(windows)]
+                        {
+                            let _ = std::process::Command::new("explorer").arg(format!("/select,{}", p.to_string_lossy())).spawn();
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            if let Some(d) = p.parent() {
+                                let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(d).spawn();
+                            }
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new("Export failed").color(theme::DANGER));
+                    ui.label(RichText::new(e).size(11.0));
+                }
+                None => {}
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if !running && accent_button(ui, "Export", vec2(100.0, 30.0)).clicked() && app.ffmpeg_ok {
+                    match crate::cutline::export::start(&app.project, &app.export.settings) {
+                        Ok(rx) => {
+                            app.export.running = Some(rx);
+                            app.export.progress = 0.0;
+                            app.export.result = None;
+                        }
+                        Err(e) => app.export.result = Some(Err(e)),
+                    }
+                }
+                if running {
+                    ui.spinner();
+                    ui.label("Exporting…");
+                }
+            });
+        });
+    if !open && app.export.running.is_none() {
+        app.export.open = false;
+    }
+}
+
+fn res_name(r: u32) -> &'static str {
+    match r {
+        480 => "480p",
+        720 => "720p",
+        1080 => "1080p",
+        1440 => "2K",
+        _ => "4K",
+    }
+}
+
+pub fn media_drag_ghost(app: &mut App, ctx: &egui::Context) {
+    let Some(mid) = app.media_drag else { return };
+    if let Some(p) = ctx.pointer_latest_pos() {
+        let name = app.project.media(mid).map(|m| m.name.clone()).unwrap_or_default();
+        egui::Area::new(egui::Id::new("ghost")).fixed_pos(p + vec2(12.0, 8.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
+            egui::Frame::new().fill(theme::BUTTON).corner_radius(4).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+                ui.label(RichText::new(name).size(11.0));
+            });
+        });
+    }
+    if !ctx.input(|i| i.pointer.primary_down()) {
+        app.media_drag = None;
+    }
+}

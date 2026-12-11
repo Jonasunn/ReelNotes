@@ -39,27 +39,41 @@
 
 ## Klippa – setja klippur saman
 Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og **Klippa**.
-1. Í **Klippa**: dragðu myndbönd úr safninu niður á tímalínuna (eða tvísmelltu á þau /
-   hægrismelltu → *Setja á tímalínuna*).
-2. Dragðu klippu til hliðar til að breyta röðinni. Dragðu enda klippu til að stytta hana.
-3. Settu spilunarlínuna þar sem á að skera og ýttu á **S** (eða *Klippa hér*). Veldu
-   óþarfa bút og ýttu á **Delete**. Ctrl+Z afturkallar.
-4. Veldu klippu til að breyta **hraða** (0,25×–4×), **hljóðstyrk**, **dofnun** inn/út,
-   **litum** (birta, birtuskil, mettun, hlýja), **litasíu** (Líflegt, Hlýtt, Svalt,
-   Svarthvítt, Fölt, Dimmt) og til að **spegla** eða **snúa** (spjaldið hægra megin).
-   **Ctrl+D** afritar. **F** frystir rammann við spilunarlínuna (3 s kyrrmynd).
-   Ljósmyndir má líka setja á tímalínuna (3 s hver).
-   Smelltu á **skil tveggja klippa** (◆) til að setja inn **millifærslu**: blöndun, gegnum svart,
-   þurrka eða renna.
-5. **T** (eða *+ Texti*) setur texta á myndina; veldu staðsetningu, stærð, lit og bakgrunn.
-6. **+ Tónlist…** setur hljóðskrá undir myndina (eða dragðu hljóðskrá úr Explorer/Finder inn).
-7. Ekkert valið (Esc): veldu **snið** – upprunalegt, 16:9, 9:16 (Reels/TikTok), 1:1 eða 4:5,
-   *Passa* eða *Fylla* – gæði og rammahraða.
-8. Ctrl+hjól eykur aðdrátt á tímalínunni; hlutir grípa í brúnir (Shift slekkur á því).
-9. Smelltu á **Flytja út…** og veldu nafn. ffmpeg setur allt saman í eina MP4-skrá
-   (H.264 + AAC); mappan opnast þegar það er búið.
+Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið þar er á ensku).
+1. Í **Klippa**: tvísmelltu á myndband í safninu, dragðu það yfir klippiflipann eða
+   hægrismelltu → *Setja á tímalínuna*. Það fer aftast á tímalínuna. Skrár úr Explorer/Finder
+   má líka draga inn, eða nota **Import** í *Media*-spjaldinu (Ctrl+I).
+2. Efst í klippiflipanum eru flokkarnir **Media, Audio, Text, Stickers, Effects, Transition,
+   Filters, Adjust**: smelltu á hlut eða dragðu hann á tímalínuna.
+3. Dragðu búta til á tímalínunni og dragðu enda til að stytta. **Ctrl+B** sker við
+   spilunarlínuna, **Delete** eyðir, Ctrl+Z / Ctrl+Shift+Z afturkalla / endurtaka,
+   Ctrl+C / Ctrl+V afrita og líma, ← → færa um einn ramma.
+4. Veldu bút til að breyta honum í spjaldinu hægra megin: **Video** (stærð, staðsetning,
+   snúningur, gegnsæi, speglun), **Audio** (hljóðstyrkur, dofnun), **Speed**, **Adjust** (litir)
+   og **Transition**. Í myndinni má draga hlutinn til og grípa í horn til að breyta stærð.
+5. **Ratio** undir myndinni velur snið (t.d. 16:9 eða 9:16).
+   **Sjálfvirkur myndatexti:** *Text → Auto captions* (eða *Menu → Auto captions…*). Veldu
+   tungumál (sjálfvirkt, íslenska, enska) og nákvæmni og smelltu á **Create captions**. Hlustað
+   er á valda klippu, annars alla tímalínuna, og textinn fer á eigin textarás. Talgreiningin fer
+   fram á tölvunni sjálfri (whisper.cpp); í fyrsta skipti er sótt forrit (9 MB) og líkan
+   (150 MB / 490 MB / 1,5 GB) í `%APPDATA%\Rynir\whisper`. *Best* skilur íslensku langbest.
+   Á Mac þarf fyrst `brew install whisper-cpp`.
+   Allur textinn er breytanlegur: í listanum má endurskrifa hverja línu eða eyða henni, og
+   undir *Style of all captions* breytirðu leturgerð, stærð, lit, feitletrun, útlínu, dökkum
+   bakgrunni og hæð allra lína í einu. Smelltu á eina línu á tímalínunni til að breyta bara henni.
+   Leturgerð má líka velja fyrir allan annan texta (eða velja leturskrá með *Font file…*).
+6. **Export** efst til hægri setur allt saman í eina skrá (upplausn, rammahraði, gæði).
+7. **Vista verkefnið:** hnappurinn **Save…** efst í klippiflipanum (eða Ctrl+S, eða
+   *Skrá → Vista klippiverkefni*) vistar klippinguna sem `.rnedit`-skrá, t.d. á sameiginlega
+   drifinu. Hnappurinn sýnir **Save ●** þegar eitthvað er óvistað og **Saved ✔** þegar allt er
+   vistað. **Open…** (Ctrl+O) opnar verkefni; það má líka draga `.rnedit`-skrá inn í gluggann.
+   Verkefnið man hvar myndböndin eru miðað við verkefnaskrána, svo það opnast líka á annarri
+   tölvu (Windows eða Mac) ef möppurnar eru á sama stað á drifinu.
+   Ef lokað er (eða nýtt verkefni opnað) með óvistuðum breytingum spyr ReelNotes:
+   **Save / Don't save / Cancel**.
 
-Upprunalegu skrárnar breytast aldrei. Tímalínan geymist á tölvunni þinni á milli keyrslna.
+Upprunalegu skrárnar breytast aldrei. Klippingin geymist líka sjálfkrafa á tölvunni þinni á
+milli keyrslna (klippingar úr eldri klippiflipanum færast ekki yfir).
 
 ## Tungumál
 ReelNotes er bæði á íslensku og ensku. Veldu í valmyndinni **🌐 Íslenska / English**, í
@@ -68,12 +82,29 @@ breytast ekki.
 
 ## Ferlið
 1. Yfirlesari opnar myndband, stöðvar á ramma, teiknar og skrifar hvað þarf að breyta.
-   Í „Til:“ má velja hver á að laga (t.d. klipparann). Viðkomandi fær tilkynningu og
-   myndbandið birtist undir **Til mín** í safninu.
+   **Pinga:** skrifaðu **@** og byrjun nafnsins (t.d. `@Jó`) og smelltu á nafnið sem birtist,
+   eða veldu fólk í „Til:“. Viðkomandi fær **tilkynningu í Windows/macOS** (líka þótt ReelNotes
+   sé falið á bak við annað forrit), skilaboð neðst til hægri og tölu á **bjöllunni 🔔** efst
+   til hægri. Í bjöllunni er listi yfir öll ping; smelltu á eitt til að opna myndbandið á
+   réttum ramma. Þetta virkar sama hvaða möppu viðtakandinn er að skoða, og ping sem berast
+   meðan forritið er lokað birtast næst þegar það er opnað.
+   Pingin eru geymd í `_ReelNotes\_pings` í sameiginlegu möppunni, svo allir þurfa að hafa
+   valið sömu sameiginlegu möppu.
 2. Klipparinn lagar og hakar við **Lokið** við hverja athugasemd.
 3. Þegar allt er lagað stendur „Allt lagað – tilbúið til samþykktar“ og sá sem ber ábyrgð
    smellir á **Samþykkt**. Allir sjá græna merkið strax.
 4. Ef einhver skrifar nýja athugasemd eftir samþykkt opnast ferlið sjálfkrafa aftur.
+
+## Uppfærslur
+*Hjálp → Leita að uppfærslum…* ber útgáfuna saman við nýjustu útgáfu á GitHub
+(github.com/Jonasunn/ReelNotes/releases). Ef ný er komin: **Sækja og setja upp**, svo
+**Setja upp og endurræsa**. ReelNotes lokast (spyr fyrst ef klipping er óvistuð), nýja
+útgáfan er sett upp og opnast sjálf. Það virkar með uppsetningarforritinu og ferðaútgáfunni á
+Windows og með `.dmg` á Mac. Í sama glugga má haka við *Leita sjálfkrafa þegar ReelNotes
+ræsist* (sjálfgefið af); þá lætur ReelNotes vita ef ný útgáfa er komin. Útgáfur sem voru settar upp á undan þessari (0.2.3 og eldri) kunna þetta
+ekki, svo næstu útgáfu þarf að setja upp einu sinni handvirkt.
+Ný útgáfa er gefin út á GitHub með því að búa til release með nýju númeri (t.d. `v0.3.0`);
+þá smíðast uppsetningarskrárnar sjálfkrafa.
 
 ## Uppsetning
 **Windows:** keyrðu `ReelNotes-Setup.exe` á hverri tölvu (í möppunni `dist`). Það þarf ekki

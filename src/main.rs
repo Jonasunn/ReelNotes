@@ -5,6 +5,8 @@ mod audio;
 mod browser;
 mod compress;
 mod compress_ui;
+mod cutline;
+#[allow(dead_code)]
 mod edit;
 mod edit_fx;
 mod i18n;
@@ -12,9 +14,11 @@ mod export;
 mod library;
 mod media;
 mod panels;
+mod ping;
 mod review;
 mod settings;
 mod ui;
+mod updater;
 
 use std::path::PathBuf;
 

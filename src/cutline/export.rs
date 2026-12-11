@@ -1,0 +1,322 @@
+//! Export: turn the timeline into one ffmpeg command and run it in the background.
+use crate::cutline::audio::clip_audio_filters;
+use crate::cutline::media::{command, tool};
+use crate::cutline::model::*;
+use crate::cutline::raster;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::mpsc::{channel, Receiver};
+
+#[derive(Clone)]
+pub struct ExportSettings {
+    pub name: String,
+    pub folder: PathBuf,
+    /// Short side in pixels: 480, 720, 1080, 1440, 2160.
+    pub resolution: u32,
+    pub fps: u32,
+    pub hevc: bool,
+    pub mov: bool,
+    /// 0 lower, 1 recommended, 2 higher
+    pub quality: u8,
+}
+
+pub enum ExportMsg {
+    Progress(f32),
+    Done(PathBuf),
+    Failed(String),
+}
+
+pub fn canvas_size(aspect: f32, short: u32) -> (u32, u32) {
+    let even = |v: f32| ((v.round() as u32).max(2) + 1) & !1;
+    if aspect >= 1.0 {
+        (even(short as f32 * aspect), even(short as f32))
+    } else {
+        (even(short as f32), even(short as f32 / aspect))
+    }
+}
+
+/// Picture size of a media clip at scale 1 (fit inside the canvas).
+pub fn fit_size(src_w: f32, src_h: f32, cw: f32, ch: f32) -> (f32, f32) {
+    let s = (cw / src_w).min(ch / src_h);
+    (src_w * s, src_h * s)
+}
+
+fn even(v: f32) -> u32 {
+    ((v.round().max(2.0) as u32) + 1) & !1
+}
+
+pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, String> {
+    let ff = tool("ffmpeg").ok_or("FFmpeg wasn't found on this computer, so the video can't be written.")?;
+    let total = p.duration();
+    if total <= 0.0 {
+        return Err("The timeline is empty.".into());
+    }
+    let (cw, ch) = canvas_size(p.aspect(), s.resolution);
+    let fps = s.fps;
+    let tmp = std::env::temp_dir().join(format!("cutline_export_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let mut args: Vec<String> = vec!["-v".into(), "error".into(), "-y".into()];
+    let mut graph: Vec<String> = vec![];
+    let mut n_in = 0usize;
+    let bg = p.background;
+    graph.push(format!("color=c=0x{:02x}{:02x}{:02x}:s={cw}x{ch}:r={fps}:d={total:.3}[base0]", bg[0], bg[1], bg[2]));
+    let mut cur = "base0".to_string();
+    let mut layer = 0usize;
+    let mut audio_labels: Vec<String> = vec![];
+    // silent bed so the sound lasts the whole video
+    args.extend(["-f".into(), "lavfi".into(), "-t".into(), format!("{total:.3}"), "-i".into(), "anullsrc=r=44100:cl=stereo".into()]);
+    audio_labels.push(format!("[{n_in}:a]"));
+    n_in += 1;
+
+    // render order: main, overlays, stickers, text (bottom to top)
+    let order = [TrackKind::Main, TrackKind::Overlay, TrackKind::Sticker, TrackKind::Text];
+    for kind in order {
+        for track in p.tracks.iter().filter(|t| t.kind == kind) {
+            for (ci, c) in track.clips.iter().enumerate() {
+                let next_dissolve = track.clips.get(ci + 1).and_then(|n| n.transition_in).filter(|t| t.kind == TransitionKind::Dissolve && kind == TrackKind::Main);
+                let next_black = track.clips.get(ci + 1).and_then(|n| n.transition_in).filter(|t| t.kind == TransitionKind::BlackFade && kind == TrackKind::Main);
+                // ---- picture input
+                let mut chain: Vec<String> = vec![];
+                let (pw, ph): (f32, f32);
+                let input_idx = n_in;
+                let mut hold = 0.0;
+                match &c.content {
+                    Content::Media { media } => {
+                        let Some(m) = p.media(*media) else { continue };
+                        let path = match (&m.path, m.sample) {
+                            (Some(pth), _) => pth.clone(),
+                            (None, Some(i)) => {
+                                let f = tmp.join(format!("sample{i}.png"));
+                                if !f.exists() {
+                                    raster::sample_picture(i, 1280, 720).save_png(&f)?;
+                                }
+                                f
+                            }
+                            _ => continue,
+                        };
+                        match m.kind {
+                            MediaKind::Audio => continue,
+                            MediaKind::Image => {
+                                args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), path.to_string_lossy().into()]);
+                                chain.push("setpts=PTS-STARTPTS".into());
+                            }
+                            MediaKind::Video => {
+                                if let Some(f) = c.freeze {
+                                    args.extend(["-ss".into(), format!("{f:.3}"), "-t".into(), "1".into(), "-i".into(), path.to_string_lossy().into()]);
+                                    chain.push(format!("trim=end_frame=1,setpts=PTS-STARTPTS,fps={fps},tpad=stop_mode=clone:stop_duration={:.3}", c.dur + 1.0));
+                                } else {
+                                    args.extend(["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{:.3}", c.src_len()), "-i".into(), path.to_string_lossy().into()]);
+                                    if c.reverse {
+                                        chain.push("reverse".into());
+                                    }
+                                    chain.push(format!("setpts=(PTS-STARTPTS)/{:.6},fps={fps}", c.speed));
+                                }
+                                // sound of the video
+                                if m.has_audio && c.freeze.is_none() && !c.muted && !track.muted {
+                                    let mut af = clip_audio_filters(c.reverse, c.speed, c.volume_db, c.fade_in, c.fade_out, c.dur);
+                                    af.push(format!("atrim=end={:.3}", c.dur));
+                                    af.push(format!("adelay={}:all=1", (c.start * 1000.0).round() as i64));
+                                    graph.push(format!("[{input_idx}:a]{}[a{input_idx}]", af.join(",")));
+                                    audio_labels.push(format!("[a{input_idx}]"));
+                                }
+                            }
+                        }
+                        let (fw, fh) = fit_size(m.width.max(1) as f32, m.height.max(1) as f32, cw as f32, ch as f32);
+                        pw = fw * c.tf.scale * c.tf.sx;
+                        ph = fh * c.tf.scale * c.tf.sy;
+                        if let Some(tr) = next_dissolve {
+                            hold = tr.duration;
+                        }
+                    }
+                    Content::Text(style) => {
+                        let img = raster::text_picture(style, ch as f32, raster::text_max_width(cw as f32, &c.tf));
+                        let f = tmp.join(format!("text{}.png", c.id));
+                        img.save_png(&f)?;
+                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), f.to_string_lossy().into()]);
+                        chain.push("setpts=PTS-STARTPTS".into());
+                        pw = img.w as f32 * c.tf.scale * c.tf.sx;
+                        ph = img.h as f32 * c.tf.scale * c.tf.sy;
+                    }
+                    Content::Sticker { shape, color } => {
+                        let size = (ch as f32 * 0.3) as usize;
+                        let img = raster::sticker_picture(*shape, *color, size);
+                        let f = tmp.join(format!("sticker{}.png", c.id));
+                        img.save_png(&f)?;
+                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), f.to_string_lossy().into()]);
+                        chain.push("setpts=PTS-STARTPTS".into());
+                        pw = img.w as f32 * c.tf.scale * c.tf.sx;
+                        ph = img.h as f32 * c.tf.scale * c.tf.sy;
+                    }
+                    Content::Effect { .. } => continue,
+                }
+                if track.hidden {
+                    n_in += 1;
+                    continue;
+                }
+                n_in += 1;
+                let len = c.dur + hold;
+                chain.push(format!("trim=duration={len:.3}"));
+                if hold > 0.0 {
+                    chain.push(format!("tpad=stop_mode=clone:stop_duration={hold:.3}"));
+                    chain.push(format!("trim=duration={len:.3}"));
+                }
+                chain.push(format!("scale={}:{}", even(pw), even(ph)));
+                if c.tf.mirror {
+                    chain.push("hflip".into());
+                }
+                let adj = c.effective_adjust();
+                // effects of type Mono apply to every picture under them
+                if !adj.is_neutral() {
+                    let f = adj.factors();
+                    chain.push(format!("eq=brightness={:.4}:contrast={:.4}:saturation={:.4}", f.brightness, f.contrast, f.saturation));
+                    if f.warm.abs() > 1e-4 {
+                        chain.push(format!("colorchannelmixer=rr={:.4}:bb={:.4}", 1.0 + f.warm, 1.0 - f.warm));
+                    }
+                }
+                chain.push("format=rgba".into());
+                if c.tf.rotation.abs() > 0.01 {
+                    chain.push(format!("rotate={:.6}:c=none:ow=rotw({:.6}):oh=roth({:.6})", c.tf.rotation.to_radians(), c.tf.rotation.to_radians(), c.tf.rotation.to_radians()));
+                }
+                if c.tf.opacity < 0.999 {
+                    chain.push(format!("colorchannelmixer=aa={:.3}", c.tf.opacity));
+                }
+                if let Some(tr) = c.transition_in {
+                    let d = if tr.kind == TransitionKind::BlackFade { tr.duration / 2.0 } else { tr.duration };
+                    chain.push(format!("fade=t=in:st=0:d={d:.3}:alpha=1"));
+                }
+                if let Some(tr) = next_black {
+                    let d = tr.duration / 2.0;
+                    chain.push(format!("fade=t=out:st={:.3}:d={d:.3}:alpha=1", (c.dur - d).max(0.0)));
+                }
+                chain.push(format!("setpts=PTS+{:.4}/TB", c.start));
+                graph.push(format!("[{input_idx}:v]{}[v{layer}]", chain.join(",")));
+                let x = format!("(W-w)/2+{:.2}", c.tf.x * cw as f32);
+                let y = format!("(H-h)/2+{:.2}", c.tf.y * ch as f32);
+                let next = format!("c{layer}");
+                graph.push(format!(
+                    "[{cur}][v{layer}]overlay=x={x}:y={y}:enable='between(t,{:.4},{:.4})':eof_action=pass[{next}]",
+                    c.start,
+                    c.end() + hold - 0.0001
+                ));
+                cur = next;
+                layer += 1;
+            }
+        }
+    }
+    // effects on the whole picture
+    for track in p.tracks.iter().filter(|t| t.kind == TrackKind::Effect && !t.hidden) {
+        for c in &track.clips {
+            if let Content::Effect { kind, intensity } = c.content {
+                let k = intensity / 100.0;
+                let en = format!("enable='between(t,{:.4},{:.4})'", c.start, c.end());
+                let f = match kind {
+                    EffectKind::Vignette => format!("vignette=angle={:.4}:{en}", 0.2 + 0.6 * k),
+                    EffectKind::Flash => format!("eq=brightness='{:.3}*abs(sin((t-{:.3})*5))':eval=frame:{en}", 0.45 * k, c.start),
+                    EffectKind::Mono => format!("hue=s={:.3}:{en}", 1.0 - k),
+                };
+                let next = format!("e{layer}");
+                graph.push(format!("[{cur}]{f}[{next}]"));
+                cur = next;
+                layer += 1;
+            }
+        }
+    }
+    graph.push(format!("[{cur}]format=yuv420p[vout]"));
+    // separate sound clips
+    for track in p.tracks.iter().filter(|t| t.kind == TrackKind::Audio && !t.muted) {
+        for c in &track.clips {
+            let Some(m) = c.media_id().and_then(|id| p.media(id)) else { continue };
+            let Some(path) = &m.path else { continue };
+            if c.muted || !m.has_audio {
+                continue;
+            }
+            args.extend(["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{:.3}", c.src_len()), "-i".into(), path.to_string_lossy().into()]);
+            let mut af = clip_audio_filters(c.reverse, c.speed, c.volume_db, c.fade_in, c.fade_out, c.dur);
+            af.push(format!("atrim=end={:.3}", c.dur));
+            af.push(format!("adelay={}:all=1", (c.start * 1000.0).round() as i64));
+            graph.push(format!("[{n_in}:a]{}[a{n_in}]", af.join(",")));
+            audio_labels.push(format!("[a{n_in}]"));
+            n_in += 1;
+        }
+    }
+    graph.push(format!("{}amix=inputs={}:duration=first:normalize=0[aout]", audio_labels.join(""), audio_labels.len()));
+
+    let script = tmp.join("graph.txt");
+    std::fs::write(&script, graph.join(";\n")).map_err(|e| e.to_string())?;
+    args.extend(["-filter_complex_script".into(), script.to_string_lossy().into()]);
+    args.extend(["-map".into(), "[vout]".into(), "-map".into(), "[aout]".into()]);
+    let crf = match (s.quality, s.hevc) {
+        (0, false) => 26,
+        (1, false) => 21,
+        (_, false) => 17,
+        (0, true) => 30,
+        (1, true) => 25,
+        (_, true) => 21,
+    };
+    if s.hevc {
+        args.extend(["-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into()]);
+    } else {
+        args.extend(["-c:v".into(), "libx264".into()]);
+    }
+    args.extend(["-preset".into(), "medium".into(), "-crf".into(), crf.to_string(), "-pix_fmt".into(), "yuv420p".into(), "-r".into(), fps.to_string()]);
+    args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-t".into(), format!("{total:.3}")]);
+    let ext = if s.mov { "mov" } else { "mp4" };
+    let _ = std::fs::create_dir_all(&s.folder);
+    let mut out = s.folder.join(format!("{}.{ext}", sanitize(&s.name)));
+    let mut n = 1;
+    while out.exists() {
+        out = s.folder.join(format!("{} ({n}).{ext}", sanitize(&s.name)));
+        n += 1;
+    }
+    if !s.mov {
+        args.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    args.extend(["-progress".into(), "pipe:1".into(), "-nostats".into()]);
+    args.push(out.to_string_lossy().into());
+
+    let (tx, rx) = channel();
+    let mut child = command(&ff)
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        let err_thread = std::thread::spawn(move || {
+            let mut s = String::new();
+            for l in BufReader::new(stderr).lines().map_while(Result::ok) {
+                s.push_str(&l);
+                s.push('\n');
+            }
+            s
+        });
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
+                if let Ok(us) = v.trim().parse::<f64>() {
+                    let _ = tx.send(ExportMsg::Progress(((us / 1e6) / total).clamp(0.0, 1.0) as f32));
+                }
+            }
+        }
+        let status = child.wait();
+        let err = err_thread.join().unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&tmp);
+        match status {
+            Ok(st) if st.success() => {
+                let _ = tx.send(ExportMsg::Done(out));
+            }
+            _ => {
+                let short: String = err.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+                let _ = tx.send(ExportMsg::Failed(if short.is_empty() { "FFmpeg stopped with an error.".into() } else { short }));
+            }
+        }
+    });
+    Ok(rx)
+}
+
+fn sanitize(s: &str) -> String {
+    let t: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
+    if t.trim().is_empty() { "video".into() } else { t.trim().to_string() }
+}

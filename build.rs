@@ -7,6 +7,8 @@
 use std::path::PathBuf;
 
 fn main() {
+    // Útgáfunúmerið úr GitHub-útgáfunni (APP_VERSION) fer inn í forritið („Leita að uppfærslum“).
+    println!("cargo:rerun-if-env-changed=APP_VERSION");
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }

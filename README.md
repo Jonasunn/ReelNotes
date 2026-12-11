@@ -5,7 +5,8 @@ A small, fast video review and editing tool for teams that share videos on a net
 Everyone opens the same shared folder, watches the videos, draws on frames and writes notes
 about what needs to change. The notes are stored next to each video in a plain JSON file, so
 every computer — Windows or Mac — sees the same notes without any server or account.
-A simple **Edit** tab lets you put clips together on a timeline and render them to one MP4.
+An **Edit** tab is a full timeline editor: clips, text, automatic captions, stickers, effects,
+transitions, filters and export, saved as project files on the shared drive.
 
 Interface in **English** and **Icelandic**.
 
@@ -22,6 +23,9 @@ Interface in **English** and **Icelandic**.
 - Draw on frames: brush, arrow, circle, rectangle, line, text, laser pointer, eraser; colours and
   line widths; undo/redo.
 - Notes on frames, addressed to people (`@name`), marked done, and an **Approve** button.
+- **Pings:** type `@name` in a note (or pick people under *To:*) and they get a Windows/macOS
+  notification and a count on the 🔔 bell, wherever they are in the library. Pings are kept in
+  `_ReelNotes/_pings` in the shared folder, so they also arrive while the program is closed.
 - Shared notes: one JSON file per video in a `_ReelNotes` folder beside it (notes from older
   versions in `_athugasemdir` are picked up automatically). Safe when many
   people save at once (short file lock, merge, retry), and picks up others' changes every 3 s.
@@ -30,25 +34,27 @@ Interface in **English** and **Icelandic**.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
 
 **Edit**
-- Drag videos from the library onto a timeline (or double-click them, or drop files from
-  Explorer/Finder).
-- Reorder clips, trim their ends, split at the playhead (`S`), duplicate (`Ctrl+D`), remove
-  (`Delete`), undo/redo.
-- Per clip: speed 0.25×–4×, volume, mute, fade in/out, colour (brightness, contrast,
-  saturation, warmth), filters (Vivid, Warm, Cool, B&W, Faded, Noir) with strength, mirror and
-  rotate 90°.
-- Transitions between clips (dissolve, through black, wipe, slide) — click the join between two
-  clips.
-- Photos on the timeline (3 s by default) and freeze frame at the playhead (`F`).
-- Text track: titles on the picture (`T`) with position, size, colour and a dark background.
-- Music track: add a sound file under the video, with volume and fade in/out.
-- Format: original, 16:9, 9:16 (Reels/TikTok), 1:1 or 4:5 — fit (black bars) or fill (crop);
-  resolution (480p–4K), quality and frame rate. Text can have an outline.
-- Timeline zoom (`Ctrl`+wheel), scrolling, and snapping to clip edges and the playhead
-  (hold `Shift` to switch it off).
-- Preview with sound, text and fades.
-- **Render…** joins everything into one H.264/AAC MP4 with ffmpeg. The original files are never
-  changed.
+- Double-click a video in the library (or drag it onto the Edit tab, or drop files from
+  Explorer/Finder) to put it at the end of the timeline.
+- Multi-track timeline: main track, overlays, text, stickers, effects and audio. Move, trim,
+  split (`Ctrl+B`), copy/paste, delete, undo/redo, zoom and snapping.
+- Per clip: position, scale, rotation, opacity, mirror; volume and fades; speed; colour
+  adjustment and filters; transitions between clips; freeze frame.
+- Text with a choice of fonts (or any font file), size, colour, bold, outline and a dark
+  background. Text wraps so it always stays inside the picture.
+- **Automatic captions** (*Text → Auto captions*): speech is recognised on the computer with
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Icelandic, English or detect). Every
+  line can be rewritten, and all captions restyled at once. Caption length and size follow the
+  picture's shape (16:9, 9:16, 1:1 …).
+- Picture shapes for social media (16:9, 9:16, 1:1, 4:3 …) and export to MP4/MOV with
+  resolution, frame rate and quality.
+- **Save / Open** edit projects (`.rnedit`, `Ctrl+S` / `Ctrl+O`). Media paths are stored relative
+  to the project file, so a project on the shared drive opens on every computer. ReelNotes asks
+  before closing with unsaved changes. The original video files are never changed.
+
+**Updates**
+- *Help → Check for updates…* compares the version with the latest GitHub release, downloads
+  it and installs it (installer, portable zip or `.dmg`), then restarts.
 
 ## Download
 
@@ -145,6 +151,16 @@ This program will not transfer any information to other networked systems unless
 requested by the user or the person installing or operating it. ReelNotes only reads and writes
 video and note files in the folders you choose (for example a shared network drive). The
 "Buy the author a coffee" button opens a web page in your browser only when you click it.
+
+Things that use the internet, and only when you ask for them:
+
+- **Help → Check for updates** asks GitHub (api.github.com) for the latest release of this
+  repository and, if you choose to install it, downloads it from GitHub. An automatic check at
+  start-up is off by default and can be switched on in the same window.
+- **Automatic captions** downloads the speech recognition program
+  ([whisper.cpp](https://github.com/ggml-org/whisper.cpp), from GitHub) and a speech model
+  (from Hugging Face) the first time you click *Create captions*. The speech itself is
+  recognised on your own computer; no audio or text is sent anywhere.
 
 ## Support
 

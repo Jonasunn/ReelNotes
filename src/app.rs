@@ -257,8 +257,42 @@ pub struct RynirApp {
     pub pending_drag: Option<PathBuf>,
     pub main_tab: MainTab,
     pub edit: crate::edit::EditState,
+    /// Klippiforritið í klippiflipanum (búið til þegar flipinn er fyrst opnaður).
+    pub editor: Option<Box<crate::cutline::Editor>>,
+    /// Ping til mín (úr pósthólfinu á sameiginlega drifinu), elst fyrst.
+    pub pings: Vec<crate::ping::Ping>,
+    pub ping_poller: Option<crate::ping::Poller>,
+    /// Nýjasta pingið sem búið er að láta vita af í þessari keyrslu.
+    pub pings_notified: i64,
+    pub show_pings: bool,
+    pub updater: crate::updater::Updater,
+    /// Uppfærsla sem á að setja upp þegar ReelNotes lokast.
+    pub update_install: Option<PathBuf>,
     /// Sett þegar stýrikerfið lýkur drættinum, svo egui fái að vita að músinni var sleppt.
     pub drag_done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Skrár sem klippiflipinn getur sett á tímalínuna (myndbönd, myndir og hljóð).
+pub fn is_editor_media(p: &Path) -> bool {
+    use crate::cutline::media::{ext_of, AUDIO_EXT, IMAGE_EXT, VIDEO_EXT};
+    let e = ext_of(p);
+    VIDEO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str()) || AUDIO_EXT.contains(&e.as_str()) || crate::media::is_video(p)
+}
+
+/// Stytt útgáfa af texta á einni línu.
+pub fn short(s: &str, n: usize) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > n {
+        format!("{}…", one.chars().take(n).collect::<String>())
+    } else {
+        one
+    }
+}
+
+/// Klippiverkefni vistað úr klippiflipanum.
+pub fn is_edit_project(p: &Path) -> bool {
+    let e = crate::cutline::media::ext_of(p);
+    e == crate::cutline::app::PROJECT_EXT || e == "cutline"
 }
 
 impl RynirApp {
@@ -366,38 +400,60 @@ impl RynirApp {
             pending_drag: None,
             main_tab: MainTab::Review,
             edit: Default::default(),
+            editor: None,
+            pings: Vec::new(),
+            ping_poller: None,
+            pings_notified: 0,
+            show_pings: false,
+            updater: Default::default(),
+            update_install: None,
             drag_done: Default::default(),
         };
+        // Athuga hljóðlaust hvort ný útgáfa sé komin (ekki í sjálfvirkum prófunum).
+        if app.screenshot.is_none() {
+            crate::updater::cleanup_after_update();
+            if app.settings.auto_update_check {
+                app.updater.check(true);
+            }
+        } else if std::env::var_os("RYNIR_TEST_UPDATES").is_some() {
+            app.updater.open = true;
+            app.updater.check(false);
+        }
+        if app.screenshot.is_none() || std::env::var_os("RYNIR_TEST_PINGS").is_some() {
+            app.ping_poller = Some(crate::ping::start_poller(ctx.clone(), app.settings.refresh_seconds.max(2.0)));
+        }
         if let Some(b) = args.browse.clone() {
             app.navigate(&ctx, b, false);
         }
         app.start_list(&ctx);
         app.start_scan(&ctx);
         if let Some(pf) = &args.project {
-            let tools = app.tools.clone();
-            if let Some(p) = std::fs::read_to_string(pf).ok().and_then(|s| crate::edit::parse_project(&s)) {
-                app.edit.start_with_project(tools.as_ref(), p);
+            // Klippiverkefni vistað úr klippiflipanum (Valmynd → Vista verkefni).
+            let p = std::fs::read_to_string(pf).ok().and_then(|s| serde_json::from_str::<crate::cutline::model::Project>(&s).ok());
+            if let Some(p) = p {
+                let ed = app.editor_mut();
+                ed.project = p;
+                ed.project_path = Some(pf.clone());
+                for m in ed.project.media.clone() {
+                    ed.ensure_extras(&m);
+                }
                 app.main_tab = MainTab::Edit;
             }
         } else if !args.edit.is_empty() {
-            let tools = app.tools.clone();
-            app.edit.start_with(tools.as_ref(), &args.edit);
+            let files = args.edit.clone();
+            let ed = app.editor_mut();
+            ed.project = crate::cutline::model::Project::new("Untitled project");
+            ed.autosave_path = None; // prófun: ekki skrifa yfir vistaða klippingu notandans
+            ed.import_and_place(files);
             app.main_tab = MainTab::Edit;
         }
         if let Some(s) = args.at {
-            app.edit.playhead = s.max(0.0);
+            app.editor_mut().playhead = s.max(0.0);
         }
-        // Prófun: RYNIR_TEST_SELECT=<n> velur klippu númer n (0 = fyrsta), `t<n>` millifærsluna inn í hana.
-        if let Ok(v) = std::env::var("RYNIR_TEST_SELECT") {
-            let (trans, n) = match v.strip_prefix('t') {
-                Some(r) => (true, r.parse::<usize>().ok()),
-                None => (false, v.parse::<usize>().ok()),
-            };
-            if let Some(c) = n.and_then(|n| app.edit.p.clips.get(n)) {
-                app.edit.sel = Some(if trans { crate::edit::Sel::Trans(c.id) } else { crate::edit::Sel::Clip(c.id) });
-            }
-        }
-        if let Some(p) = args.open {
+        if let Some(p) = args.open.as_ref().filter(|p| is_edit_project(p)).cloned() {
+            app.main_tab = MainTab::Edit;
+            app.editor_mut().open_project_at(Some(p));
+        } else if let Some(p) = args.open {
             app.open_media(&p);
             if let (Some(f), Some(pl)) = (args.frame, app.player.as_mut()) {
                 pl.frame = f.clamp(0, pl.last());
@@ -746,8 +802,35 @@ impl RynirApp {
         self.main_tab = tab;
         if tab == MainTab::Edit {
             self.set_playing(false);
-        } else {
-            self.edit.stop();
+        } else if let Some(ed) = &mut self.editor {
+            ed.pause();
+        }
+    }
+
+    /// Klippiforritið; búið til í fyrsta sinn sem þess er þörf.
+    pub fn editor_mut(&mut self) -> &mut crate::cutline::Editor {
+        if self.editor.is_none() {
+            if let Some(t) = &self.tools {
+                crate::cutline::media::set_tools(t.ffmpeg.clone(), t.ffprobe.clone());
+            }
+            // Í sjálfvirkri skjámyndatöku er vistuð klipping hvorki lesin né yfirskrifuð.
+            let save = if self.screenshot.is_some() { None } else { Some(crate::settings::settings_path().with_file_name("klipping2.json")) };
+            let data_dir = crate::settings::settings_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir);
+            self.editor = Some(Box::new(crate::cutline::Editor::new(save, data_dir)));
+        }
+        self.editor.as_mut().unwrap()
+    }
+
+    /// Fjöldi búta á tímalínu klippiflipans.
+    pub fn edit_clip_count(&self) -> usize {
+        self.editor.as_ref().map(|e| e.clip_count()).unwrap_or(0)
+    }
+
+    /// Myndbönd, myndir eða hljóð sett aftast á tímalínu klippiflipans.
+    pub fn add_to_editor(&mut self, files: Vec<PathBuf>) {
+        let files: Vec<PathBuf> = files.into_iter().filter(|f| is_editor_media(f)).collect();
+        if !files.is_empty() {
+            self.editor_mut().import_and_place(files);
         }
     }
 
@@ -1085,18 +1168,107 @@ impl RynirApp {
             None if on_frame => Some(p.frame),
             None => None,
         };
+        // Viðtakendur: þeir sem valdir voru í „Til:“ og þeir sem eru nefndir með @nafn.
+        let mut to = self.note_to.clone();
+        for u in crate::ping::mentions(&text, &self.known_users) {
+            if !to.iter().any(|t| crate::review::same_user(t, &u)) && !crate::review::same_user(&u, &me) {
+                to.push(u);
+            }
+        }
         p.review.add_note(Note {
             id: new_id(&me),
-            author: me,
+            author: me.clone(),
             created: now_secs(),
             frame,
-            text,
+            text: text.clone(),
             reply_to: reply,
-            to: self.note_to.clone(),
+            to: to.clone(),
         });
         p.rebuild();
+        let video = p.info.path.clone();
         self.note_draft.clear();
         self.refresh_current_item();
+        // Ping í pósthólf viðtakenda, svo þeir fái tilkynningu hvar sem þeir eru í forritinu.
+        if !to.is_empty() {
+            let root = self.ping_root();
+            match root.map(|r| crate::ping::send(&r, &me, &to, &video, frame, &text)) {
+                Some(Ok(n)) if n > 0 => self.say(crate::tf!("Pingað: {}", "Pinged: {}", to.join(", "))),
+                Some(Err(e)) => self.say(crate::tf!("Ekki tókst að pinga: {e}", "Couldn't ping: {e}")),
+                _ => {}
+            }
+        }
+    }
+
+    /// Mappan sem pósthólfin eru í: sameiginlega mappan (eða mappan sem er opin í safninu).
+    pub fn ping_root(&self) -> Option<PathBuf> {
+        self.shared_root().or_else(|| self.lib_dir.clone())
+    }
+
+    /// Fjöldi ólesinna pinga.
+    pub fn unread_pings(&self) -> usize {
+        self.pings.iter().filter(|p| p.created > self.settings.pings_read).count()
+    }
+
+    /// Opnar myndbandið sem pingið á við, á réttum ramma.
+    pub fn open_ping(&mut self, ping: &crate::ping::Ping) {
+        let root = self.ping_root();
+        match ping.video_path(root.as_deref()) {
+            Some(path) => {
+                self.set_tab(MainTab::Review);
+                self.open_media(&path);
+                if let (Some(f), Some(pl)) = (ping.frame, self.player.as_mut()) {
+                    pl.frame = f.clamp(0, pl.last());
+                }
+                self.set_playing(false);
+            }
+            None => self.say(crate::tf!("Fann ekki myndbandið: {}", "Couldn't find the video: {}", ping.video)),
+        }
+    }
+
+    /// Les ný ping úr bakgrunnsþræðinum og lætur vita af þeim sem eru ný.
+    fn poll_pings(&mut self, ctx: &egui::Context) {
+        let Some(poller) = &self.ping_poller else { return };
+        let root = self.ping_root();
+        {
+            let mut t = poller.target.lock().unwrap();
+            if t.0 != root || t.1 != self.settings.user_name {
+                *t = (root, self.settings.user_name.clone());
+            }
+        }
+        let mut latest = None;
+        while let Ok(list) = poller.rx.try_recv() {
+            latest = Some(list);
+        }
+        let Some(list) = latest else { return };
+        let read = self.settings.pings_read.max(self.pings_notified);
+        let fresh: Vec<crate::ping::Ping> = list.iter().filter(|p| p.created > read).cloned().collect();
+        self.pings = list;
+        if fresh.is_empty() {
+            return;
+        }
+        self.pings_notified = fresh.iter().map(|p| p.created).max().unwrap_or(self.pings_notified);
+        let shown: Vec<&crate::ping::Ping> = fresh.iter().rev().take(3).collect();
+        for p in &shown {
+            let text = crate::tf!("📣 {} pingaði þig: „{}“ ({})", "📣 {} pinged you: \"{}\" ({})", p.from, short(&p.text, 60), p.video_name());
+            let target = self.ping_root().and_then(|r| p.video_path(Some(&r))).map(|v| (v, p.frame));
+            self.toast(text, true, target);
+        }
+        let (title, body) = if fresh.len() == 1 {
+            let p = &fresh[0];
+            (crate::tf!("{} pingaði þig", "{} pinged you", p.from), format!("{}\n{}", short(&p.text, 120), p.video_name()))
+        } else {
+            (
+                crate::tf!("{} ný ping í ReelNotes", "{} new pings in ReelNotes", fresh.len()),
+                fresh.iter().rev().take(3).map(|p| format!("{}: {}", p.from, short(&p.text, 50))).collect::<Vec<_>>().join("\n"),
+            )
+        };
+        if self.screenshot.is_none() || std::env::var_os("RYNIR_TEST_NOTIFY").is_some() {
+            crate::ping::os_notify(&title, &body);
+        }
+        if std::env::var_os("RYNIR_TEST_SHOW_PINGS").is_some() {
+            self.show_pings = true;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
     }
 
     pub fn export(&mut self) {
@@ -1151,7 +1323,16 @@ impl RynirApp {
         // Mappa eða myndband dregið inn í gluggann úr Explorer/Finder.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         // Í klippiflipanum fara myndbönd á tímalínuna og hljóðskrár á tónlistarrásina.
-        let used_by_edit = self.main_tab == MainTab::Edit && !dropped.is_empty() && crate::edit::take_dropped(self, &dropped);
+        // Klippiverkefni (.rnedit) dregið inn: opnað í klippiflipanum.
+        if let Some(p) = dropped.iter().find(|f| is_edit_project(f)).cloned() {
+            self.set_tab(MainTab::Edit);
+            self.editor_mut().request(crate::cutline::app::Pending::Open(Some(p)));
+            return;
+        }
+        let used_by_edit = self.main_tab == MainTab::Edit && dropped.iter().any(|f| is_editor_media(f));
+        if used_by_edit {
+            self.add_to_editor(dropped.clone());
+        }
         if let Some(p) = dropped.first().filter(|_| !used_by_edit) {
             let s = p.display().to_string();
             self.settings.show_library = true;
@@ -1206,7 +1387,7 @@ impl RynirApp {
             self.set_tab(MainTab::Edit);
         }
         if self.main_tab == MainTab::Edit {
-            crate::edit::keys(self, ctx);
+            self.editor_mut().shortcuts(ctx);
             return;
         }
 
@@ -1625,6 +1806,50 @@ impl eframe::App for RynirApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // Lokað með óvistaðri klippingu: spyrja fyrst hvort eigi að vista.
+        if ctx.input(|i| i.viewport().close_requested()) && self.screenshot.is_none() {
+            let mut cancel = false;
+            if let Some(ed) = &mut self.editor {
+                if !ed.close_ok && ed.compute_dirty() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    ed.request(crate::cutline::app::Pending::Close);
+                    cancel = true;
+                    self.set_tab(MainTab::Edit);
+                } else {
+                    ed.autosave_now();
+                }
+            }
+            // Uppfærsla bíður: setja hana upp um leið og ReelNotes lokast.
+            if !cancel {
+                if let Some(f) = self.update_install.take() {
+                    if let Err(e) = crate::updater::install(&f) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                        cancel = true;
+                        self.updater.stage = crate::updater::Stage::Failed(e);
+                        self.updater.open = true;
+                        if let Some(ed) = &mut self.editor {
+                            ed.close_ok = false;
+                            ed.close_sent = false;
+                        }
+                    }
+                }
+            }
+            if !cancel {
+                // vista stillingar strax (t.d. lesin ping) áður en glugginn lokast
+                Settings::save_json(&self.settings.to_json());
+                crate::ping::os_cleanup();
+            }
+        }
+        if let Some(ed) = &mut self.editor {
+            let root = self.settings.shared_folder.trim();
+            ed.shared_root = (!root.is_empty()).then(|| PathBuf::from(root));
+            ed.default_dir = self.lib_dir.clone();
+            // „Vista“ eða „Ekki vista“ valið í lokaspurningunni: loka núna.
+            if ed.close_ok && !ed.close_sent {
+                ed.close_sent = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         // Myndband úr safninu dregið út fyrir gluggann í klippiflipanum: afhent stýrikerfinu.
         if egui::DragAndDrop::has_payload_of_type::<crate::edit::LibDrag>(ctx) {
             let outside = ctx.input(|i| {
@@ -1638,8 +1863,19 @@ impl eframe::App for RynirApp {
             }
         }
         self.handle_keys(ctx);
+        self.poll_pings(ctx);
+        if let Some(r) = self.updater.poll() {
+            self.toast(crate::tf!("Ný útgáfa af ReelNotes ({}) er komin – Hjálp → Leita að uppfærslum", "A new version of ReelNotes ({}) is available – Help → Check for updates", r.version()), false, None);
+        }
+        if self.updater.busy() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         self.tick(ctx);
-        crate::edit::tick(self, ctx);
+        if self.main_tab != MainTab::Edit {
+            if let Some(ed) = &mut self.editor {
+                ed.background(ctx);
+            }
+        }
         self.pump_compress(ctx);
 
         crate::ui::draw(self, ctx);
@@ -1662,7 +1898,11 @@ impl eframe::App for RynirApp {
             static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
             let waited = START.get_or_init(Instant::now).elapsed();
             let video_ready = self.player.as_ref().map_or(true, |p| p.texture.is_some());
-            let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20));
+            // Myndatexti í vinnslu (prófun): bíða þar til hann er kominn (í mesta lagi 3 mín.).
+            let captions_busy = self.editor.as_ref().map_or(false, |e| e.captions.running.is_some() || e.importing > 0)
+                || (std::env::var_os("RYNIR_TEST_PINGS").is_some() && self.pings.is_empty() && waited < Duration::from_secs(10))
+                || (self.updater.busy() && waited < Duration::from_secs(25));
+            let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20)) && (!captions_busy || waited > Duration::from_secs(180));
             if self.frame_count >= 120 && ready && !self.screenshot_sent {
                 self.screenshot_sent = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
@@ -1685,7 +1925,7 @@ impl eframe::App for RynirApp {
                 let _ = image::save_buffer(&path, &buf, w as u32, h as u32, image::ExtendedColorType::Rgba8);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if waited > Duration::from_secs(60) {
+            if waited > Duration::from_secs(if captions_busy { 200 } else { 60 }) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }

@@ -267,10 +267,38 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
             });
             let resp = ui.add(
                 egui::TextEdit::multiline(draft)
-                    .hint_text(t("Skrifaðu hvað þarf að breyta…", "Write what needs to change…"))
+                    .hint_text(t("Skrifaðu hvað þarf að breyta… (@nafn pingar viðkomandi)", "Write what needs to change… (@name pings them)"))
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             );
+            // @nafn: tillögur að fólki til að pinga.
+            if let Some(part) = crate::ping::typing_mention(draft).map(|s| s.to_lowercase()) {
+                let hits: Vec<String> = candidates.iter().filter(|c| c.to_lowercase().starts_with(&part)).take(6).cloned().collect();
+                if !hits.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(t("Pinga:", "Ping:")).small().color(TEXT_DIM));
+                        for h in hits {
+                            let b = egui::Button::new(RichText::new(format!("@{h}")).color(Color32::WHITE)).fill(ACCENT.linear_multiply(0.8));
+                            if ui.add(b).clicked() {
+                                if let Some(at) = draft.rfind('@') {
+                                    draft.truncate(at);
+                                }
+                                draft.push_str(&format!("@{h} "));
+                                if !note_to.iter().any(|x| same_user(x, &h)) {
+                                    note_to.push(h.clone());
+                                }
+                                // halda áfram að skrifa aftast í textanum
+                                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
+                                    let end = egui::text::CCursor::new(draft.chars().count());
+                                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                                    st.store(ui.ctx(), resp.id);
+                                }
+                                resp.request_focus();
+                            }
+                        }
+                    });
+                }
+            }
             if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.command) {
                 submit = true;
             }

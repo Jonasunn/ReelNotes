@@ -79,6 +79,11 @@ pub struct Settings {
     pub compress_overwrite: bool,
     /// Forstillingin sem „Þjappa strax“ notar (sjálfgefið Púls).
     pub compress_preset: String,
+    /// Ping sem eru eldri en þetta (sekúndur) teljast lesin.
+    pub pings_read: i64,
+    /// Leita að nýrri útgáfu á GitHub þegar ReelNotes ræsist (sjálfgefið af: ekkert er sent
+    /// á netið nema notandinn biðji um það).
+    pub auto_update_check: bool,
 }
 
 pub const NOTE_FONT_MIN: f32 = 8.0;
@@ -118,6 +123,8 @@ impl Default for Settings {
             tree_height: 200.0,
             compress_overwrite: false,
             compress_preset: crate::compress::PULS.to_string(),
+            pings_read: 0,
+            auto_update_check: false,
         }
     }
 }

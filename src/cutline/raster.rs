@@ -1,0 +1,402 @@
+//! Pictures we draw ourselves: sample clips, text, stickers, and colour adjustment.
+//! The same pixels are used by the preview and by the export, so both look alike.
+use crate::cutline::model::{Adjust, StickerShape, TextStyle};
+use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+use std::sync::OnceLock;
+
+pub struct Rgba {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+}
+
+impl Rgba {
+    pub fn new(w: usize, h: usize) -> Rgba {
+        Rgba { w, h, px: vec![0; w * h * 4] }
+    }
+    pub fn save_png(&self, path: &std::path::Path) -> Result<(), String> {
+        image::save_buffer(path, &self.px, self.w as u32, self.h as u32, image::ColorType::Rgba8)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Built-in sample pictures (original gradients), index 0..3.
+pub const SAMPLE_NAMES: [&str; 4] = ["Sunset.png", "Ocean.png", "Forest.png", "Night city.png"];
+
+pub fn sample_picture(idx: u8, w: usize, h: usize) -> Rgba {
+    let mut img = Rgba::new(w, h);
+    let (top, bottom, sun): ([f32; 3], [f32; 3], [f32; 3]) = match idx % 4 {
+        0 => ([0.98, 0.55, 0.30], [0.35, 0.12, 0.40], [1.0, 0.9, 0.6]),
+        1 => ([0.30, 0.75, 0.95], [0.02, 0.18, 0.40], [0.9, 1.0, 1.0]),
+        2 => ([0.70, 0.88, 0.60], [0.06, 0.28, 0.14], [1.0, 1.0, 0.8]),
+        _ => ([0.10, 0.08, 0.25], [0.02, 0.02, 0.06], [0.95, 0.85, 1.0]),
+    };
+    for y in 0..h {
+        let fy = y as f32 / h as f32;
+        for x in 0..w {
+            let fx = x as f32 / w as f32;
+            let mut c = [0.0f32; 3];
+            for k in 0..3 {
+                c[k] = top[k] * (1.0 - fy) + bottom[k] * fy;
+            }
+            // a soft round light
+            let (cx, cy) = (0.68, 0.42);
+            let d = ((fx - cx) * (w as f32 / h as f32)).hypot(fy - cy);
+            let glow = (1.0 - d / 0.16).clamp(0.0, 1.0).powf(1.5);
+            for k in 0..3 {
+                c[k] = c[k] * (1.0 - glow) + sun[k] * glow;
+            }
+            // hills / waves / skyline at the bottom
+            let ridge = match idx % 4 {
+                0 => 0.78 + 0.05 * (fx * 7.0).sin() + 0.03 * (fx * 17.0).cos(),
+                1 => 0.72 + 0.02 * (fx * 25.0).sin(),
+                2 => 0.66 + 0.08 * (fx * 4.0).sin().abs() + 0.02 * (fx * 31.0).sin(),
+                _ => 0.62 + 0.18 * (((fx * 14.0).floor() * 7.3).sin() * 0.5 + 0.5),
+            };
+            if fy > ridge {
+                let shade = match idx % 4 {
+                    0 => [0.18, 0.06, 0.16],
+                    1 => [0.02, 0.25, 0.45],
+                    2 => [0.04, 0.18, 0.08],
+                    _ => {
+                        let win = ((x / 5) % 3 == 0 && (y / 7) % 2 == 0 && fy > ridge + 0.02) as u8 as f32;
+                        [0.05 + win * 0.8, 0.05 + win * 0.7, 0.10 + win * 0.3]
+                    }
+                };
+                c = shade;
+            }
+            let i = (y * w + x) * 4;
+            img.px[i] = (c[0] * 255.0) as u8;
+            img.px[i + 1] = (c[1] * 255.0) as u8;
+            img.px[i + 2] = (c[2] * 255.0) as u8;
+            img.px[i + 3] = 255;
+        }
+    }
+    img
+}
+
+/// Apply brightness / contrast / saturation / temperature in place.
+pub fn apply_adjust(img: &mut Rgba, a: &Adjust) {
+    if a.is_neutral() {
+        return;
+    }
+    let f = a.factors();
+    for p in img.px.chunks_exact_mut(4) {
+        let mut c = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
+        for v in c.iter_mut() {
+            *v = (*v - 0.5) * f.contrast + 0.5 + f.brightness;
+        }
+        let l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        for v in c.iter_mut() {
+            *v = l + (*v - l) * f.saturation;
+        }
+        c[0] *= 1.0 + f.warm;
+        c[2] *= 1.0 - f.warm;
+        for k in 0..3 {
+            p[k] = (c[k].clamp(0.0, 1.0) * 255.0) as u8;
+        }
+    }
+}
+
+/// Fonts offered for text: (name, regular files, bold files). The first file found is used
+/// (Windows names first, then macOS / Linux names).
+pub const FONTS: [(&str, &[&str], &[&str]); 11] = [
+    ("Default", &["segoeui.ttf", "arial.ttf", "Arial.ttf", "DejaVuSans.ttf"], &["segoeuib.ttf", "arialbd.ttf", "Arial Bold.ttf", "DejaVuSans-Bold.ttf"]),
+    ("Arial", &["arial.ttf", "Arial.ttf"], &["arialbd.ttf", "Arial Bold.ttf"]),
+    ("Verdana", &["verdana.ttf", "Verdana.ttf"], &["verdanab.ttf", "Verdana Bold.ttf"]),
+    ("Tahoma", &["tahoma.ttf", "Tahoma.ttf"], &["tahomabd.ttf", "Tahoma Bold.ttf"]),
+    ("Trebuchet MS", &["trebuc.ttf", "Trebuchet MS.ttf"], &["trebucbd.ttf", "Trebuchet MS Bold.ttf"]),
+    ("Georgia", &["georgia.ttf", "Georgia.ttf"], &["georgiab.ttf", "Georgia Bold.ttf"]),
+    ("Times New Roman", &["times.ttf", "Times New Roman.ttf"], &["timesbd.ttf", "Times New Roman Bold.ttf"]),
+    ("Courier New", &["cour.ttf", "Courier New.ttf"], &["courbd.ttf", "Courier New Bold.ttf"]),
+    ("Impact", &["impact.ttf", "Impact.ttf"], &["impact.ttf", "Impact.ttf"]),
+    ("Comic Sans MS", &["comic.ttf", "Comic Sans MS.ttf"], &["comicbd.ttf", "Comic Sans MS Bold.ttf"]),
+    ("Calibri", &["calibri.ttf"], &["calibrib.ttf"]),
+];
+
+fn font_dirs() -> Vec<std::path::PathBuf> {
+    let mut v = vec![];
+    if let Ok(w) = std::env::var("WINDIR") {
+        v.push(std::path::PathBuf::from(w).join("Fonts"));
+    }
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        v.push(std::path::PathBuf::from(l).join("Microsoft").join("Windows").join("Fonts"));
+    }
+    for d in ["/System/Library/Fonts/Supplemental", "/Library/Fonts", "/System/Library/Fonts", "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype/msttcorefonts"] {
+        v.push(d.into());
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        v.push(std::path::PathBuf::from(h).join("Library").join("Fonts"));
+    }
+    v
+}
+
+fn find_font_file(names: &[&str]) -> Option<std::path::PathBuf> {
+    let dirs = font_dirs();
+    names.iter().flat_map(|n| dirs.iter().map(move |d| d.join(n))).find(|p| p.is_file())
+}
+
+/// Font names from `FONTS` that are on this computer.
+pub fn available_fonts() -> Vec<&'static str> {
+    static LIST: OnceLock<Vec<&'static str>> = OnceLock::new();
+    LIST.get_or_init(|| FONTS.iter().filter(|(_, r, _)| find_font_file(r).is_some()).map(|(n, _, _)| *n).collect()).clone()
+}
+
+/// What to show for a style's font in a list.
+pub fn font_label(font: &str) -> String {
+    if font.is_empty() {
+        "Default".into()
+    } else if FONTS.iter().any(|(n, _, _)| *n == font) {
+        font.into()
+    } else {
+        std::path::Path::new(font).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| font.into())
+    }
+}
+
+/// The font for a style: a name from `FONTS`, a font file, or the default.
+fn font(name: &str, bold: bool) -> Option<FontArc> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static CACHE: OnceLock<Mutex<HashMap<(String, bool), Option<FontArc>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (name.to_string(), bold);
+    if let Some(f) = cache.lock().unwrap().get(&key) {
+        return f.clone();
+    }
+    let load = |p: &std::path::Path| std::fs::read(p).ok().and_then(|b| FontArc::try_from_vec(b).ok());
+    let entry = FONTS.iter().find(|(n, _, _)| *n == name);
+    let mut f = match entry {
+        Some((_, r, b)) => find_font_file(if bold { b } else { r }).or_else(|| find_font_file(r)).and_then(|p| load(&p)),
+        None if !name.is_empty() => load(std::path::Path::new(name)),
+        None => None,
+    };
+    if f.is_none() {
+        let (_, r, b) = FONTS[0];
+        f = find_font_file(if bold { b } else { r }).and_then(|p| load(&p));
+    }
+    cache.lock().unwrap().insert(key, f.clone());
+    f
+}
+
+/// Share of the picture's width that text may use (the rest is a safe margin at the sides).
+pub const TEXT_SAFE_WIDTH: f32 = 0.9;
+
+/// How wide (in px of a picture drawn by `text_picture`) text may be so that, placed with `tf`
+/// on a canvas `canvas_w` px wide, it stays inside the frame.
+pub fn text_max_width(canvas_w: f32, tf: &crate::cutline::model::Transform) -> f32 {
+    let room = (TEXT_SAFE_WIDTH - 2.0 * tf.x.abs()).max(0.3);
+    canvas_w * room / (tf.scale * tf.sx).max(0.05)
+}
+
+/// Break `text` into lines no wider than `max_w` (words move to the next line; a word that is
+/// too long on its own is split). Line breaks the person typed are kept.
+pub fn wrap_lines(text: &str, max_w: f32, width_of: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut out = vec![];
+    for para in text.lines() {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            let cand = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if width_of(&cand) <= max_w || line.is_empty() && width_of(word) <= max_w {
+                line = cand;
+                continue;
+            }
+            if !line.is_empty() {
+                out.push(std::mem::take(&mut line));
+            }
+            if width_of(word) <= max_w {
+                line = word.to_string();
+            } else {
+                // a single word wider than the frame: split it
+                for ch in word.chars() {
+                    let c = format!("{line}{ch}");
+                    if width_of(&c) > max_w && !line.is_empty() {
+                        out.push(std::mem::take(&mut line));
+                        line.push(ch);
+                    } else {
+                        line = c;
+                    }
+                }
+            }
+        }
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// Text as a picture, for a canvas `canvas_h` pixels high, wrapped so no line is wider than
+/// `max_w` pixels (pass `f32::INFINITY` for no limit).
+pub fn text_picture(style: &TextStyle, canvas_h: f32, max_w: f32) -> Rgba {
+    let px = (style.size as f32 * canvas_h / 270.0).max(4.0);
+    let Some(font) = font(&style.font, style.bold) else { return Rgba::new(1, 1) };
+    let font = &font;
+    let sf = font.as_scaled(PxScale::from(px));
+    let line_h = sf.height() + sf.line_gap();
+    let pad = (px * 0.15).ceil() as usize + if style.outline { (px * 0.08).ceil() as usize } else { 0 };
+    let measure = |l: &str| -> f32 {
+        let mut w = 0.0;
+        let mut prev = None;
+        for ch in l.chars() {
+            let g = sf.glyph_id(ch);
+            if let Some(p) = prev {
+                w += sf.kern(p, g);
+            }
+            w += sf.h_advance(g);
+            prev = Some(g);
+        }
+        w
+    };
+    let text_room = (max_w - pad as f32 * 2.0).max(px * 2.0);
+    let owned: Vec<String> = if style.text.trim().is_empty() { vec![" ".into()] } else { wrap_lines(&style.text, text_room, measure) };
+    let lines: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+    let widths: Vec<f32> = lines.iter().map(|l| measure(l)).collect();
+    let maxw = widths.iter().cloned().fold(1.0, f32::max);
+    let w = maxw.ceil() as usize + pad * 2;
+    let h = (line_h * lines.len() as f32).ceil() as usize + pad * 2;
+    let mut cov = vec![0f32; w * h];
+    for (li, l) in lines.iter().enumerate() {
+        let mut x = pad as f32 + (maxw - widths[li]) / 2.0;
+        let base = pad as f32 + sf.ascent() + li as f32 * line_h;
+        let mut prev = None;
+        for ch in l.chars() {
+            let gid = sf.glyph_id(ch);
+            if let Some(p) = prev {
+                x += sf.kern(p, gid);
+            }
+            let g = gid.with_scale_and_position(PxScale::from(px), ab_glyph::point(x, base));
+            x += sf.h_advance(gid);
+            prev = Some(gid);
+            if let Some(o) = font.outline_glyph(g) {
+                let b = o.px_bounds();
+                o.draw(|gx, gy, c| {
+                    let xx = gx as i32 + b.min.x as i32;
+                    let yy = gy as i32 + b.min.y as i32;
+                    if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
+                        let i = yy as usize * w + xx as usize;
+                        cov[i] = (cov[i] + c).min(1.0);
+                    }
+                });
+            }
+        }
+    }
+    let mut img = Rgba::new(w, h);
+    let col = style.color;
+    let stroke = if style.outline { (px * 0.07).max(1.0) as i32 } else { 0 };
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let a = cov[i];
+            let mut out = [col[0] as f32, col[1] as f32, col[2] as f32, a * col[3] as f32];
+            if stroke > 0 && a < 1.0 {
+                // black outline: max coverage nearby
+                let mut m = 0.0f32;
+                for dy in -stroke..=stroke {
+                    for dx in -stroke..=stroke {
+                        let (xx, yy) = (x as i32 + dx, y as i32 + dy);
+                        if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h && dx * dx + dy * dy <= stroke * stroke {
+                            m = m.max(cov[yy as usize * w + xx as usize]);
+                        }
+                    }
+                }
+                let oa = m * 255.0;
+                let ta = a * col[3] as f32;
+                let total = ta + oa * (1.0 - a);
+                if total > 0.0 {
+                    for k in 0..3 {
+                        out[k] = (col[k] as f32 * ta) / total;
+                    }
+                }
+                out[3] = total;
+            }
+            if style.background {
+                // text over a 60% black box
+                let ta = out[3] / 255.0;
+                let ba = 0.6 * (1.0 - ta);
+                let a = ta + ba;
+                for k in 0..3 {
+                    out[k] = if a > 0.0 { out[k] * ta / a } else { 0.0 };
+                }
+                out[3] = a * 255.0;
+            }
+            let p = i * 4;
+            img.px[p] = out[0] as u8;
+            img.px[p + 1] = out[1] as u8;
+            img.px[p + 2] = out[2] as u8;
+            img.px[p + 3] = out[3].min(255.0) as u8;
+        }
+    }
+    img
+}
+
+fn shape_points(shape: StickerShape) -> Vec<(f32, f32)> {
+    use std::f32::consts::PI;
+    let star = |n: usize, inner: f32| -> Vec<(f32, f32)> {
+        (0..n * 2)
+            .map(|i| {
+                let a = -PI / 2.0 + i as f32 * PI / n as f32;
+                let r = if i % 2 == 0 { 1.0 } else { inner };
+                (r * a.cos(), r * a.sin())
+            })
+            .collect()
+    };
+    match shape {
+        StickerShape::Heart => (0..96)
+            .map(|i| {
+                let t = i as f32 / 96.0 * 2.0 * PI;
+                let x = 16.0 * t.sin().powi(3);
+                let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+                (x / 17.0, -y / 17.0 + 0.1)
+            })
+            .collect(),
+        StickerShape::Star => star(5, 0.45),
+        StickerShape::Circle => (0..72).map(|i| {
+            let a = i as f32 / 72.0 * 2.0 * PI;
+            (a.cos() * 0.9, a.sin() * 0.9)
+        }).collect(),
+        StickerShape::Arrow => vec![(-0.9, -0.25), (0.2, -0.25), (0.2, -0.6), (0.95, 0.0), (0.2, 0.6), (0.2, 0.25), (-0.9, 0.25)],
+        StickerShape::Sparkle => star(4, 0.25),
+        StickerShape::Burst => star(12, 0.7),
+    }
+}
+
+/// A sticker as a picture `size` pixels square.
+pub fn sticker_picture(shape: StickerShape, color: [u8; 4], size: usize) -> Rgba {
+    let size = size.max(8);
+    let pts: Vec<(f32, f32)> = shape_points(shape)
+        .into_iter()
+        .map(|(x, y)| ((x * 0.46 + 0.5) * size as f32, (y * 0.46 + 0.5) * size as f32))
+        .collect();
+    let inside = |px: f32, py: f32| -> bool {
+        let mut c = false;
+        let n = pts.len();
+        let mut j = n - 1;
+        for i in 0..n {
+            let (xi, yi) = pts[i];
+            let (xj, yj) = pts[j];
+            if (yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi {
+                c = !c;
+            }
+            j = i;
+        }
+        c
+    };
+    let mut img = Rgba::new(size, size);
+    let subs = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+    for y in 0..size {
+        for x in 0..size {
+            let n = subs.iter().filter(|(sx, sy)| inside(x as f32 + sx, y as f32 + sy)).count();
+            if n > 0 {
+                let i = (y * size + x) * 4;
+                // light shading towards the bottom
+                let shade = 1.0 - 0.25 * (y as f32 / size as f32);
+                img.px[i] = (color[0] as f32 * shade) as u8;
+                img.px[i + 1] = (color[1] as f32 * shade) as u8;
+                img.px[i + 2] = (color[2] as f32 * shade) as u8;
+                img.px[i + 3] = (color[3] as f32 * n as f32 / 4.0) as u8;
+            }
+        }
+    }
+    img
+}

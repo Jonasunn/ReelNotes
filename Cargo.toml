@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.1.0"
+version = "0.2.3"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -16,7 +16,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
 rodio = { version = "0.19", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+ab_glyph = "0.2"
 base64 = "0.22"
 chrono = "0.4"
 unicode-normalization = "0.1"

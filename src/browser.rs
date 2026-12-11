@@ -515,8 +515,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             LibAction::AddToEdit(p) => {
                 app.set_tab(MainTab::Edit);
-                let tools = app.tools.clone();
-                app.edit.add(tools.as_ref(), &p, None);
+                app.add_to_editor(vec![p]);
             }
             LibAction::Reveal(p) => crate::media::reveal_in_system(&p),
             LibAction::Copy(s) => {

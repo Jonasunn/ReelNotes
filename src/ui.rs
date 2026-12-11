@@ -82,7 +82,15 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
             if welcome {
                 ui_welcome(app, ui, ctx);
             } else if editing {
-                crate::edit::ui(app, ui, ctx);
+                // Myndband dregið úr safninu og sleppt yfir klippiflipanum fer aftast á tímalínuna.
+                let area = ui.max_rect();
+                let dropped_here = ctx.input(|i| i.pointer.any_released() && i.pointer.latest_pos().map(|p| area.contains(p)).unwrap_or(false));
+                if dropped_here {
+                    if let Some(d) = egui::DragAndDrop::take_payload::<crate::edit::LibDrag>(ctx) {
+                        app.add_to_editor(vec![d.0.clone()]);
+                    }
+                }
+                app.editor_mut().ui(ui);
             } else if app.player.is_some() {
                 ui_viewer(app, ui);
             } else {
@@ -97,14 +105,119 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
         ui_help(app, ctx);
     }
     crate::compress_ui::ui_dialog(app, ctx);
+    ui_updates(app, ctx);
     crate::panels::ui_toasts(app, ctx);
+}
+
+/// Glugginn „Leita að uppfærslum“.
+fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
+    use crate::updater::Stage;
+    if !app.updater.open {
+        return;
+    }
+    let mut open = true;
+    let mut action: Option<u8> = None; // 0 = sækja, 1 = setja upp, 2 = reyna aftur, 3 = loka
+    egui::Window::new(t("Uppfærslur", "Updates"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new(crate::tf!("Þú ert með ReelNotes {}", "You have ReelNotes {}", crate::updater::current_version())).color(TEXT_DIM));
+            ui.add_space(6.0);
+            match &app.updater.stage {
+                Stage::Idle | Stage::Checking => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t("Leita að nýrri útgáfu á GitHub…", "Looking for a new version on GitHub…"));
+                    });
+                }
+                Stage::UpToDate(v) => {
+                    ui.label(RichText::new(crate::tf!("✔ Þú ert með nýjustu útgáfuna ({v}).", "✔ You have the newest version ({v}).")).color(DONE));
+                    if ui.button(t("Loka", "Close")).clicked() {
+                        action = Some(3);
+                    }
+                }
+                Stage::Available(r) => {
+                    ui.label(RichText::new(crate::tf!("Ný útgáfa er komin: {}", "A new version is available: {}", r.version())).strong().color(Color32::WHITE));
+                    if let Some(b) = r.body.as_ref().map(|b| b.split("\n---").next().unwrap_or("").trim().to_string()).filter(|b| !b.is_empty()) {
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                            ui.label(RichText::new(b).small());
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let b = egui::Button::new(RichText::new(t("Sækja og setja upp", "Download and install")).color(Color32::WHITE)).fill(ACCENT);
+                        if ui.add(b).clicked() {
+                            action = Some(0);
+                        }
+                        ui.hyperlink_to(t("Sjá á GitHub", "See on GitHub"), &r.html_url);
+                    });
+                }
+                Stage::Downloading(r, f) => {
+                    ui.label(crate::tf!("Sæki útgáfu {}…", "Downloading version {}…", r.version()));
+                    ui.add(egui::ProgressBar::new(*f).show_percentage());
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+                Stage::Ready(r, _) => {
+                    ui.label(RichText::new(crate::tf!("Útgáfa {} er tilbúin.", "Version {} is ready.", r.version())).strong().color(Color32::WHITE));
+                    ui.label(
+                        RichText::new(t(
+                            "ReelNotes lokast, nýja útgáfan er sett upp og opnast svo sjálf. Óvistuð klipping: þú verður spurð(ur) fyrst.",
+                            "ReelNotes closes, the new version is installed and then opens by itself. Unsaved edit: you'll be asked first.",
+                        ))
+                        .small()
+                        .color(TEXT_DIM),
+                    );
+                    ui.add_space(6.0);
+                    let b = egui::Button::new(RichText::new(t("Setja upp og endurræsa", "Install and restart")).color(Color32::WHITE)).fill(ACCENT);
+                    if ui.add(b).clicked() {
+                        action = Some(1);
+                    }
+                }
+                Stage::Failed(e) => {
+                    ui.label(RichText::new(e).color(OPEN_RED));
+                    ui.horizontal(|ui| {
+                        if ui.button(t("Reyna aftur", "Try again")).clicked() {
+                            action = Some(2);
+                        }
+                        ui.hyperlink_to(t("Sækja af GitHub", "Download from GitHub"), format!("https://github.com/{}/releases/latest", crate::updater::REPO));
+                    });
+                }
+            }
+            ui.add_space(6.0);
+            ui.separator();
+            ui.checkbox(&mut app.settings.auto_update_check, t("Leita sjálfkrafa þegar ReelNotes ræsist", "Check automatically when ReelNotes starts"))
+                .on_hover_text(t("Spyr GitHub um nýjustu útgáfu við hverja ræsingu", "Asks GitHub for the newest version at each start"));
+        });
+    match action {
+        Some(0) => {
+            if let Stage::Available(r) = std::mem::take(&mut app.updater.stage) {
+                app.updater.download(r);
+            }
+        }
+        Some(1) => {
+            if let Stage::Ready(_, p) = &app.updater.stage {
+                app.update_install = Some(p.clone());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        Some(2) => app.updater.check(false),
+        Some(3) => open = false,
+        _ => {}
+    }
+    if !open {
+        app.updater.open = false;
+    }
 }
 
 /// Flipar efst í miðjunni: „Rýna“ og „Klippa“.
 fn ui_tabs(app: &mut RynirApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let n = app.edit.clip_count();
+        let n = app.edit_clip_count();
         let edit_label = if n > 0 { tf!("✂  Klippa ({n})", "✂  Edit ({n})") } else { t("✂  Klippa", "✂  Edit").to_string() };
         let tabs = [
             (MainTab::Review, t("▶  Rýna", "▶  Review").to_string(), t("Skoða myndbönd og skrifa athugasemdir (Ctrl+1)", "Watch videos and write notes (Ctrl+1)")),
@@ -206,6 +319,23 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.start_scan(ctx);
             }
             ui.separator();
+            if ui.button(t("Opna klippiverkefni…", "Open edit project…")).clicked() {
+                ui.close_menu();
+                app.set_tab(MainTab::Edit);
+                app.editor_mut().open_project();
+            }
+            let has_edit = app.edit_clip_count() > 0;
+            if ui.add_enabled(has_edit, egui::Button::new(t("Vista klippiverkefni   Ctrl+S", "Save edit project   Ctrl+S"))).clicked() {
+                ui.close_menu();
+                app.set_tab(MainTab::Edit);
+                app.editor_mut().save_project(false);
+            }
+            if ui.add_enabled(has_edit, egui::Button::new(t("Vista klippiverkefni sem…", "Save edit project as…"))).clicked() {
+                ui.close_menu();
+                app.set_tab(MainTab::Edit);
+                app.editor_mut().save_project(true);
+            }
+            ui.separator();
             let can = app.player.is_some() && app.tools.is_some();
             if ui
                 .add_enabled(can, egui::Button::new(t("Flytja út breytingalista (HTML)…", "Export change list (HTML)…")))
@@ -305,6 +435,14 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.show_help = true;
                 ui.close_menu();
             }
+            if ui.button(t("Leita að uppfærslum…", "Check for updates…")).clicked() {
+                ui.close_menu();
+                app.updater.open = true;
+                if !app.updater.busy() && !matches!(app.updater.stage, crate::updater::Stage::Ready(..) | crate::updater::Stage::Downloading(..)) {
+                    app.updater.check(false);
+                }
+            }
+            ui.label(RichText::new(crate::tf!("ReelNotes {}", "ReelNotes {}", crate::updater::current_version())).small().color(TEXT_DIM));
             ui.separator();
             if coffee_button(ui).clicked() {
                 ui.close_menu();
@@ -329,8 +467,97 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             {
                 app.show_settings = true;
             }
+            // Bjallan: ping til mín.
+            let unread = app.unread_pings();
+            let (label, col) = if unread > 0 { (format!("🔔 {unread}"), Color32::WHITE) } else { ("🔔".to_string(), TEXT_DIM) };
+            let mut b = egui::Button::new(RichText::new(label).color(col));
+            if unread > 0 {
+                b = b.fill(ACCENT);
+            }
+            let r = ui.add(b).on_hover_text(t("Ping til þín", "Pings for you"));
+            if r.clicked() {
+                app.show_pings = !app.show_pings;
+            }
+            if app.show_pings {
+                ui_pings(app, ctx, r.rect);
+            }
         });
     });
+}
+
+/// Listi yfir ping til mín, undir bjöllunni.
+fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
+    let mut open = None;
+    let mut close = false;
+    let area = egui::Area::new(egui::Id::new("pings_popup"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(anchor.right() - 380.0, anchor.bottom() + 4.0))
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(PANEL).show(ui, |ui| {
+                ui.set_width(372.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t("Ping til þín", "Pings for you")).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("✖").clicked() {
+                            close = true;
+                        }
+                        if app.unread_pings() > 0 && ui.small_button(t("Merkja öll lesin", "Mark all read")).clicked() {
+                            app.settings.pings_read = app.pings.iter().map(|p| p.created).max().unwrap_or(0);
+                        }
+                    });
+                });
+                ui.separator();
+                if app.pings.is_empty() {
+                    ui.label(
+                        RichText::new(t(
+                            "Engin ping enn. Þegar einhver skrifar @nafnið þitt í athugasemd (eða velur þig í „Til:“) birtist það hér og þú færð tilkynningu.",
+                            "No pings yet. When someone writes @your-name in a note (or picks you in \"To:\") it shows here and you get a notification.",
+                        ))
+                        .small()
+                        .color(TEXT_DIM),
+                    );
+                    if app.ping_root().is_none() {
+                        ui.label(RichText::new(t("Veldu sameiginlega möppu svo ping virki.", "Choose a shared folder so pings work.")).small().color(OPEN_RED));
+                    }
+                }
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for p in app.pings.iter().rev().take(50) {
+                        let unread = p.created > app.settings.pings_read;
+                        let fr = egui::Frame::default()
+                            .fill(if unread { PANEL_2 } else { PANEL })
+                            .stroke(Line::new(1.0_f32, if unread { ACCENT } else { Color32::from_gray(60) }))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&p.from).strong().color(if unread { Color32::WHITE } else { TEXT_DIM }));
+                                    ui.label(RichText::new(format!("· {}", crate::app::fmt_date(p.created))).small().color(TEXT_DIM));
+                                });
+                                ui.add(egui::Label::new(RichText::new(crate::app::short(&p.text, 160))).wrap());
+                                ui.label(RichText::new(format!("🎞 {}", p.video_name())).small().color(ACCENT));
+                            });
+                        let r = ui.interact(fr.response.rect, ui.id().with(("ping", p.id.as_str())), Sense::click());
+                        if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Opna myndbandið á rammanum", "Open the video at the frame")).clicked() {
+                            open = Some(p.clone());
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        });
+    // Smellt utan við listann: loka.
+    if area.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| anchor.contains(p)).unwrap_or(false)) {
+        close = true;
+    }
+    if let Some(p) = open {
+        app.settings.pings_read = app.settings.pings_read.max(p.created);
+        app.show_pings = false;
+        app.open_ping(&p);
+    }
+    if close {
+        app.show_pings = false;
+    }
 }
 
 fn ui_toolbar(app: &mut RynirApp, ui: &mut egui::Ui) {
