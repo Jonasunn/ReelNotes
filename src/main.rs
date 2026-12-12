@@ -17,6 +17,7 @@ mod library;
 mod media;
 mod metaclean;
 mod panels;
+mod preview;
 mod ping;
 mod review;
 mod settings;

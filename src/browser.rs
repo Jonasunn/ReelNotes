@@ -212,6 +212,8 @@ enum LibAction {
     Refresh,
     PickFolder,
     CompressNow(PathBuf),
+    /// Litli forskoðunarglugginn.
+    Preview(PathBuf),
     /// Hreint afrit af mynd án lýsigagna (eins og Myndahreinsir).
     CleanMeta(PathBuf),
     CompressDialog(PathBuf),
@@ -467,7 +469,8 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         );
     }
 
-    let current = app.player.as_ref().map(|p| p.info.path.clone());
+    // Í klippiflipanum er valið í safninu sér (einn smellur), annars opna myndbandið í Rýna.
+    let current = if app.main_tab == MainTab::Edit { app.edit_pick.clone() } else { app.player.as_ref().map(|p| p.info.path.clone()) };
     if app.lib_searching() {
         // Leit eða sía: myndbönd úr þessari möppu og öllum undirmöppum, flokkuð eftir möppu.
         if app.lib_rx.is_some() && app.library.is_empty() {
@@ -615,6 +618,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             LibAction::PickFolder => app.pick_folder(ctx),
             LibAction::CompressNow(p) => app.compress_now(&p),
+            LibAction::Preview(p) => app.open_preview(&p),
             LibAction::CleanMeta(p) => app.clean_metadata(ctx, &p),
             LibAction::CompressDialog(p) => app.open_compress_dialog(&p, ctx),
         }
@@ -938,8 +942,12 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
     if bresp.on_hover_text(tip).clicked() {
         acts.push(LibAction::CompressNow(item.path.clone()));
     } else if app.main_tab == MainTab::Edit {
+        // einn smellur velur skrána; tvísmellt: lítill forskoðunargluggi spilar hana
+        if resp.clicked() || resp.drag_started() {
+            app.edit_pick = Some(item.path.clone());
+        }
         if resp.double_clicked() {
-            acts.push(LibAction::AddToEdit(item.path.clone()));
+            acts.push(LibAction::Preview(item.path.clone()));
         }
     } else if resp.clicked() {
         acts.push(LibAction::OpenVideo(item.path.clone()));

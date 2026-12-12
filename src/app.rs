@@ -190,6 +190,10 @@ pub struct RynirApp {
     pub lib_view: LibView,
     pub known_users: Vec<String>,
     pub toasts: Vec<Toast>,
+    /// Litli forskoðunarglugginn (tvísmellt á myndband í safninu í klippiflipanum).
+    pub preview: Option<crate::preview::Preview>,
+    /// Skráin sem er valin í safninu meðan klippiflipinn er opinn (einn smellur).
+    pub edit_pick: Option<PathBuf>,
     pub note_to: Vec<String>,
     pub approve_confirm: bool,
     pub last_scan: Instant,
@@ -397,6 +401,8 @@ impl RynirApp {
             lib_view: LibView::All,
             known_users: Vec::new(),
             toasts: Vec::new(),
+            preview: None,
+            edit_pick: None,
             note_to: Vec::new(),
             approve_confirm: false,
             last_scan: Instant::now(),
@@ -1462,6 +1468,34 @@ impl RynirApp {
     }
 
     /// Færir myndband (dregið í safninu) í aðra möppu, ásamt athugasemdum þess.
+    /// Opnar litla forskoðunargluggann með þessu myndbandi (spilast strax).
+    pub fn open_preview(&mut self, path: &Path) {
+        let Some(tools) = self.tools.clone() else {
+            self.say(crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að spila myndbandið.", "ffmpeg wasn't found, so the video can't be played."));
+            return;
+        };
+        self.preview = None; // fyrri gluggi lokast (og hljóðið hans)
+        match crate::preview::Preview::open(&tools, path.to_path_buf()) {
+            Ok(p) => self.preview = Some(p),
+            Err(e) => self.say(e),
+        }
+    }
+
+    /// Teiknar forskoðunargluggann ef hann er opinn.
+    pub fn show_preview(&mut self, ctx: &egui::Context) {
+        let (Some(tools), Some(pv)) = (self.tools.clone(), self.preview.as_mut()) else { return };
+        let vol = if self.settings.muted { 0.0 } else { self.settings.volume };
+        match pv.show(ctx, &tools, vol) {
+            crate::preview::PreviewAction::None => {}
+            crate::preview::PreviewAction::Close => self.preview = None,
+            crate::preview::PreviewAction::AddToTimeline(p) => {
+                self.preview = None;
+                self.set_tab(MainTab::Edit);
+                self.add_to_editor(vec![p]);
+            }
+        }
+    }
+
     /// „Fjarlægja lýsigögn“: hreint afrit af myndinni í möppunni „Hreinsað“ við hlið hennar.
     pub fn clean_metadata(&mut self, ctx: &egui::Context, src: &Path) {
         let shown = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();

@@ -58,8 +58,10 @@ Interface in **English** and **Icelandic**.
   its notes. On a network drive, which has no Recycle Bin, you're warned that it's permanent.
 
 **Edit**
-- Double-click a video in the library (or drag it onto the Edit tab, or drop files from
-  Explorer/Finder) to put it at the end of the timeline.
+- Drag a video or picture from the library straight onto the timeline (a marker shows where it
+  lands; above the main track it goes on an overlay track). Double-click a video in the library
+  to play it in a small preview window (with sound, and an *Add to timeline* button). Drop
+  files from Explorer/Finder to put them at the end of the timeline.
 - Multi-track timeline: main track, overlays, text, stickers, effects and audio. Move, trim,
   split (`Ctrl+B`), copy/paste, delete, undo/redo, zoom and snapping. A scrollbar under the
   timeline moves through long projects, and dragging the playhead or a clip to the edge

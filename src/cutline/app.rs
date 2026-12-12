@@ -26,8 +26,8 @@ pub enum LeftTab {
 }
 
 impl LeftTab {
-    pub const ALL: [LeftTab; 8] = [
-        LeftTab::Media,
+    // (enginn Media-flipi: myndbönd eru dregin beint á tímalínuna úr safninu lengst til vinstri)
+    pub const ALL: [LeftTab; 7] = [
         LeftTab::Audio,
         LeftTab::Text,
         LeftTab::Stickers,
@@ -150,6 +150,8 @@ pub struct App {
     pub ffmpeg_ok: bool,
     /// Media being imported that should go onto the timeline as soon as it is read.
     pub auto_place: std::collections::HashSet<u64>,
+    /// Dregið úr safninu á tímalínuna: hvar (tími, rás) klippan á að fara þegar hún er lesin.
+    pub place_at: HashMap<u64, (f64, TrackKind)>,
     /// Where the open edit is kept between runs.
     pub autosave_path: Option<PathBuf>,
     pub autosaved: Option<String>,
@@ -232,7 +234,7 @@ impl App {
             scroll_x: 0.0,
             scroll_y: 0.0,
             snapping: true,
-            left_tab: LeftTab::Media,
+            left_tab: LeftTab::Text,
             left_sub: 0,
             insp_tab: 0,
             drag: Drag::None,
@@ -270,6 +272,7 @@ impl App {
             screenshot_sent: false,
             ffmpeg_ok: media::tool("ffmpeg").is_some() && media::tool("ffprobe").is_some(),
             auto_place: Default::default(),
+            place_at: HashMap::new(),
             autosave_path,
             autosaved: None,
             last_autosave: Instant::now(),
@@ -381,6 +384,14 @@ impl App {
     /// Number of pieces on the timeline (shown on the Edit tab).
     pub fn clip_count(&self) -> usize {
         self.project.tracks.iter().map(|t| t.clips.len()).sum()
+    }
+
+    /// Read a file dropped on the timeline and put it at `at` on a track of kind `kind`.
+    pub fn import_and_place_at(&mut self, file: PathBuf, at: f64, kind: TrackKind) {
+        let id = self.project.next_id + 1;
+        self.auto_place.insert(id);
+        self.place_at.insert(id, (at.max(0.0), kind));
+        self.import_paths(vec![file]);
     }
 
     /// Read files and put them at the end of the timeline once they are read.
@@ -977,7 +988,10 @@ impl App {
                                 let id = m.id;
                                 self.project.media.push(m);
                                 if self.auto_place.remove(&id) {
-                                    self.add_media_to_timeline(id, None, None);
+                                    let (at, kind) = self.place_at.remove(&id).map(|(t, k)| (Some(t), Some(k))).unwrap_or((None, None));
+                                    // hljóðskrá fer alltaf á hljóðrás
+                                    let kind = if self.project.media(id).map(|m| m.kind) == Some(MediaKind::Audio) { at.map(|_| TrackKind::Audio) } else { kind };
+                                    self.add_media_to_timeline(id, at, kind);
                                 }
                             }
                         }

@@ -69,10 +69,12 @@
 ## Klippa – setja klippur saman
 Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og **Klippa**.
 Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið þar er á ensku).
-1. Í **Klippa**: tvísmelltu á myndband í safninu, dragðu það yfir klippiflipann eða
-   hægrismelltu → *Setja á tímalínuna*. Það fer aftast á tímalínuna. Skrár úr Explorer/Finder
-   má líka draga inn, eða nota **Import** í *Media*-spjaldinu (Ctrl+I).
-2. Efst í klippiflipanum eru flokkarnir **Media, Audio, Text, Stickers, Effects, Transition,
+1. Í **Klippa**: **dragðu myndband (eða mynd) úr safninu lengst til vinstri beint á
+   tímalínuna** – blátt strik sýnir hvar það lendir; fyrir ofan aðalrásina fer það á
+   yfirlagsrás. **Tvísmelltu** á myndband í safninu til að spila það í litlum
+   forskoðunarglugga (með hljóði; *Setja á tímalínuna* þar setur það aftast). Hægrismellur →
+   *Setja á tímalínuna* setur það líka aftast. Skrár úr Explorer/Finder má líka draga inn.
+2. Efst í klippiflipanum eru flokkarnir **Audio, Text, Stickers, Effects, Transition,
    Filters, Adjust**: smelltu á hlut eða dragðu hann á tímalínuna.
 3. Dragðu búta til á tímalínunni og dragðu enda til að stytta. **Ctrl+B** sker við
    spilunarlínuna, **Delete** eyðir, Ctrl+Z / Ctrl+Shift+Z afturkalla / endurtaka,

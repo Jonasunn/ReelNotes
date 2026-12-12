@@ -612,6 +612,32 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
     }
 
+    // Myndband (eða mynd/hljóð) dregið úr safninu lengst til vinstri: fer þangað sem því er sleppt
+    if let Some(lib) = egui::DragAndDrop::payload::<crate::edit::LibDrag>(ctx) {
+        use crate::cutline::media::{ext_of, AUDIO_EXT, IMAGE_EXT, VIDEO_EXT};
+        let e = ext_of(&lib.0);
+        let audio = AUDIO_EXT.contains(&e.as_str());
+        let usable = audio || VIDEO_EXT.contains(&e.as_str()) || IMAGE_EXT.contains(&e.as_str()) || crate::media::is_reviewable(&lib.0);
+        if let Some(p) = pointer.filter(|p| lanes.contains(*p) && usable) {
+            let t = t_of(p.x).max(0.0);
+            let main_row = rows.iter().find(|r| app.project.tracks[r.track].kind == TrackKind::Main).map(|r| (r.top, r.h)).unwrap_or((0.0, 0.0));
+            let target = if audio {
+                TrackKind::Audio
+            } else if p.y < main_row.0 - 2.0 {
+                TrackKind::Overlay
+            } else {
+                TrackKind::Main
+            };
+            let x = x_of(t, sx);
+            lp.line_segment([pos2(x, body.top()), pos2(x, body.bottom())], Stroke::new(2.0, theme::ACCENT));
+            ctx.request_repaint();
+            if ctx.input(|i| i.pointer.primary_released()) {
+                if let Some(d) = egui::DragAndDrop::take_payload::<crate::edit::LibDrag>(ctx) {
+                    app.import_and_place_at(d.0.clone(), t, target);
+                }
+            }
+        }
+    }
     // snap guide
     if let Some(t) = snap_line {
         let x = x_of(t, sx);

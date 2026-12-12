@@ -82,15 +82,16 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
             if welcome {
                 ui_welcome(app, ui, ctx);
             } else if editing {
-                // Myndband dregið úr safninu og sleppt yfir klippiflipanum fer aftast á tímalínuna.
+                // Myndband dregið úr safninu: á tímalínuna = þangað sem því er sleppt (tímalínan
+                // tekur það fyrst); annars staðar í klippiflipanum = aftast á tímalínuna.
                 let area = ui.max_rect();
                 let dropped_here = ctx.input(|i| i.pointer.any_released() && i.pointer.latest_pos().map(|p| area.contains(p)).unwrap_or(false));
+                app.editor_mut().ui(ui);
                 if dropped_here {
                     if let Some(d) = egui::DragAndDrop::take_payload::<crate::edit::LibDrag>(ctx) {
                         app.add_to_editor(vec![d.0.clone()]);
                     }
                 }
-                app.editor_mut().ui(ui);
             } else if app.player.is_some() {
                 ui_viewer(app, ui);
             } else {
@@ -107,6 +108,7 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     crate::compress_ui::ui_dialog(app, ctx);
     ui_delete_confirm(app, ctx);
     ui_new_folder(app, ctx);
+    app.show_preview(ctx);
     crate::browser::drag_ghost(ctx);
     ui_updates(app, ctx);
     crate::panels::ui_toasts(app, ctx);
