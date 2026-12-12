@@ -66,9 +66,20 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
 3. Dragðu búta til á tímalínunni og dragðu enda til að stytta. **Ctrl+B** sker við
    spilunarlínuna, **Delete** eyðir, Ctrl+Z / Ctrl+Shift+Z afturkalla / endurtaka,
    Ctrl+C / Ctrl+V afrita og líma, ← → færa um einn ramma.
+   Í löngu verkefni er **skrunstika** neðst á tímalínunni: dragðu hnúðinn eða smelltu á
+   stikuna til að stökkva þangað (blátt strik sýnir hvar spilunarlínan er). Ef spilunarlínan,
+   bútur eða endi hans er dreginn út að hægri eða vinstri brún færist tímalínan sjálf með.
 4. Veldu bút til að breyta honum í spjaldinu hægra megin: **Video** (stærð, staðsetning,
    snúningur, gegnsæi, speglun), **Audio** (hljóðstyrkur, dofnun), **Speed**, **Adjust** (litir)
    og **Transition**. Í myndinni má draga hlutinn til og grípa í horn til að breyta stærð.
+   **Maski (Mask-flipinn):** teiknaðu með Bezier-penna beint í myndinni: smelltu til að setja
+   punkt, smelltu og dragðu til að fá boga, og smelltu á fyrsta punktinn til að loka maskanum.
+   Þá sést bara það sem er innan hans. Smelltu á línuna til að bæta við punkti þar (lögunin
+   helst óbreytt og þú getur dregið hann strax). Dragðu punkta og handföng til að laga lögunina,
+   tvísmelltu á punkt til að skipta milli skarps horns og mjúks boga, hægrismelltu til að eyða
+   punkti og haltu Alt niðri til að brjóta bogann. **Feather** gerir brúnina mjúka, **Invert**
+   snýr maskanum við, og *Rectangle* / *Ellipse* gefa tilbúna lögun til að byrja með. Maskinn
+   fylgir klippunni þegar hún er færð, stækkuð eða snúið, og kemur eins út í útflutningi.
 5. **Ratio** undir myndinni velur snið (t.d. 16:9 eða 9:16).
    **Sjálfvirkur myndatexti:** *Text → Auto captions* (eða *Menu → Auto captions…*). Veldu
    tungumál (sjálfvirkt, íslenska, enska) og nákvæmni og smelltu á **Create captions**. Hlustað
@@ -79,9 +90,11 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    **Íslenska:** veldu *Icelandic – best (1.1 GB)* í *Accuracy* (velst sjálfkrafa þegar
    tungumálið er íslenska). Það er Whisper-líkan sem Language and Voice Lab við HR þjálfaði á
    um 1.000 klst. af íslensku tali (CC BY 4.0) og gerir langtum færri villur en hin.
+   Glugginn byrjar á íslensku með þessu líkani og man síðasta val.
    **Tímasetning:** raddgreining (lítil skrá, 0,9 MB) finnur hvar talað er, hver talbútur er
    greindur sér og orðunum dreift á talið sjálft – svo textinn kemur með talinu en ekki á
-   undan því.
+   undan því. Talið er greint í stuttum bútum (mest 6 sek.) svo ekkert detti út; það tekur
+   um tvöfalda lengd myndbandsins (2 mín. myndband ≈ 4 mín.).
    **Útlit (Look):** *Lines* = heilar línur. *Word by word (highlight)* = fá orð í einu (veldu
    hve mörg) með HÁSTÖFUM, og **litaður kassi færist undir orðið sem er sagt** – eins og í
    Reels/TikTok. Lit kassans má velja undir *Style of all captions → Highlight*, og þar má

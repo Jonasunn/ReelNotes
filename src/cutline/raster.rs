@@ -20,6 +20,123 @@ impl Rgba {
     }
 }
 
+/// Gegnsæi maska fyrir mynd sem er `w` × `h` dílar: 255 = sést, 0 = hverfur.
+/// `feather_px` = mjúk brún í dílum þessarar myndar; `flip_x` speglar maskann (fyrir
+/// mynd sem er spegluð við teikningu). None ef maskinn er ekki lokaður.
+pub fn mask_alpha(mask: &crate::cutline::model::Mask, w: usize, h: usize, feather_px: f32, flip_x: bool) -> Option<Vec<u8>> {
+    if !mask.active() || w == 0 || h == 0 {
+        return None;
+    }
+    let pts: Vec<(f32, f32)> = mask
+        .flatten(32)
+        .into_iter()
+        .map(|p| {
+            let x = if flip_x { 1.0 - p[0] } else { p[0] };
+            (x * w as f32, p[1] * h as f32)
+        })
+        .collect();
+    const SS: usize = 5;
+    let mut cov = vec![0.0f32; w * h];
+    let n = pts.len();
+    let mut xs: Vec<(f32, i32)> = Vec::with_capacity(16);
+    for row in 0..h {
+        for k in 0..SS {
+            let y = row as f32 + (k as f32 + 0.5) / SS as f32;
+            xs.clear();
+            for i in 0..n {
+                let (x0, y0) = pts[i];
+                let (x1, y1) = pts[(i + 1) % n];
+                if (y0 <= y && y1 > y) || (y1 <= y && y0 > y) {
+                    let t = (y - y0) / (y1 - y0);
+                    xs.push((x0 + t * (x1 - x0), if y1 > y0 { 1 } else { -1 }));
+                }
+            }
+            if xs.len() < 2 {
+                continue;
+            }
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut wind = 0;
+            let line = &mut cov[row * w..(row + 1) * w];
+            for j in 0..xs.len() - 1 {
+                wind += xs[j].1;
+                if wind == 0 {
+                    continue;
+                }
+                let xa = xs[j].0.clamp(0.0, w as f32);
+                let xb = xs[j + 1].0.clamp(0.0, w as f32);
+                if xb <= xa {
+                    continue;
+                }
+                let add = 1.0 / SS as f32;
+                let (i0, i1) = (xa.floor() as usize, xb.floor() as usize);
+                if i0 == i1 {
+                    if i0 < w {
+                        line[i0] += (xb - xa) * add;
+                    }
+                } else {
+                    line[i0] += (i0 as f32 + 1.0 - xa) * add;
+                    for v in &mut line[i0 + 1..i1.min(w)] {
+                        *v += add;
+                    }
+                    if i1 < w {
+                        line[i1] += (xb - i1 as f32) * add;
+                    }
+                }
+            }
+        }
+    }
+    // mjúk brún: þrisvar kassaþoka í hvora átt (nálgun við Gauss)
+    let r = (feather_px / 3.0).round() as usize;
+    if r > 0 {
+        let mut tmp = vec![0.0f32; w * h];
+        for _ in 0..3 {
+            box_blur_rows(&cov, &mut tmp, w, h, r);
+            box_blur_cols(&tmp, &mut cov, w, h, r);
+        }
+    }
+    Some(
+        cov.into_iter()
+            .map(|c| {
+                let a = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+                if mask.invert { 255 - a } else { a }
+            })
+            .collect(),
+    )
+}
+
+fn box_blur_rows(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for y in 0..h {
+        let s = &src[y * w..(y + 1) * w];
+        let d = &mut dst[y * w..(y + 1) * w];
+        let at = |i: isize| s[i.clamp(0, w as isize - 1) as usize];
+        let mut sum: f32 = (-(r as isize)..=r as isize).map(at).sum();
+        for x in 0..w {
+            d[x] = sum * norm;
+            sum += at(x as isize + r as isize + 1) - at(x as isize - r as isize);
+        }
+    }
+}
+
+fn box_blur_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for x in 0..w {
+        let at = |i: isize| src[i.clamp(0, h as isize - 1) as usize * w + x];
+        let mut sum: f32 = (-(r as isize)..=r as isize).map(at).sum();
+        for y in 0..h {
+            dst[y * w + x] = sum * norm;
+            sum += at(y as isize + r as isize + 1) - at(y as isize - r as isize);
+        }
+    }
+}
+
+/// Margfaldar gegnsæi myndarinnar með maskanum.
+pub fn apply_mask(img: &mut Rgba, alpha: &[u8]) {
+    for (px, a) in img.px.chunks_exact_mut(4).zip(alpha) {
+        px[3] = ((px[3] as u16 * *a as u16 + 127) / 255) as u8;
+    }
+}
+
 /// Built-in sample pictures (original gradients), index 0..3.
 pub const SAMPLE_NAMES: [&str; 4] = ["Sunset.png", "Ocean.png", "Forest.png", "Night city.png"];
 
@@ -447,4 +564,57 @@ pub fn sticker_picture(shape: StickerShape, color: [u8; 4], size: usize) -> Rgba
         }
     }
     img
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::mask_alpha;
+    use crate::cutline::model::{Mask, MaskPoint};
+
+    #[test]
+    fn rectangle_mask_inside_and_outside() {
+        let m = Mask::rectangle();
+        let a = mask_alpha(&m, 100, 50, 0.0, false).unwrap();
+        assert_eq!(a[25 * 100 + 50], 255, "middle is shown");
+        assert_eq!(a[0], 0, "corner is hidden");
+        assert_eq!(a[25 * 100 + 5], 0, "left edge is hidden");
+    }
+
+    #[test]
+    fn open_mask_does_nothing() {
+        let m = Mask { points: vec![MaskPoint::corner(0.1, 0.1), MaskPoint::corner(0.9, 0.1), MaskPoint::corner(0.5, 0.9)], closed: false, ..Default::default() };
+        assert!(mask_alpha(&m, 10, 10, 0.0, false).is_none());
+    }
+
+    #[test]
+    fn feather_softens_the_edge() {
+        let m = Mask::rectangle();
+        let hard = mask_alpha(&m, 200, 200, 0.0, false).unwrap();
+        let soft = mask_alpha(&m, 200, 200, 30.0, false).unwrap();
+        // just inside the edge (x = 32, edge at 30): hard is full, soft is part way
+        let i = 100 * 200 + 32;
+        assert_eq!(hard[i], 255);
+        assert!(soft[i] > 40 && soft[i] < 230, "soft edge value {}", soft[i]);
+        // far inside both are full
+        assert_eq!(soft[100 * 200 + 100], 255);
+    }
+
+    #[test]
+    fn ellipse_curve_and_invert() {
+        let m = Mask { invert: true, ..Mask::ellipse() };
+        let a = mask_alpha(&m, 100, 100, 0.0, false).unwrap();
+        assert_eq!(a[50 * 100 + 50], 0, "inverted: middle hidden");
+        // (0.2, 0.2) is inside the square box but outside the circle of radius 0.35
+        assert_eq!(a[20 * 100 + 20], 255, "inverted: outside the curve shown");
+    }
+
+    #[test]
+    fn flip_mirrors_the_mask() {
+        let m = Mask { points: vec![MaskPoint::corner(0.0, 0.0), MaskPoint::corner(0.3, 0.0), MaskPoint::corner(0.3, 1.0), MaskPoint::corner(0.0, 1.0)], closed: true, ..Default::default() };
+        let a = mask_alpha(&m, 100, 10, 0.0, false).unwrap();
+        let b = mask_alpha(&m, 100, 10, 0.0, true).unwrap();
+        assert_eq!(a[5 * 100 + 10], 255);
+        assert_eq!(b[5 * 100 + 10], 0);
+        assert_eq!(b[5 * 100 + 90], 255);
+    }
 }

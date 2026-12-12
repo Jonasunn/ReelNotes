@@ -2286,6 +2286,7 @@ impl eframe::App for RynirApp {
                     if let (Some(a), Some(b)) = (parse(a), parse(b)) {
                         let step = self.test_click_steps.entry(9999).or_insert(0);
                         let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                        let mut holding = false;
                         match *step {
                             0 => raw.events.push(egui::Event::PointerMoved(a)),
                             1 => raw.events.push(btn(a, true)),
@@ -2294,10 +2295,23 @@ impl eframe::App for RynirApp {
                                 raw.events.push(egui::Event::PointerMoved(a + (b - a) * t));
                             }
                             14 | 15 => raw.events.push(egui::Event::PointerMoved(b)),
-                            16 => raw.events.push(btn(b, false)),
+                            16 => {
+                                // RYNIR_TEST_MOUSE_HOLD_MS: halda músinni niðri á endastað svo lengi.
+                                static HOLD: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+                                let held = HOLD.get_or_init(Instant::now).elapsed();
+                                let hold_ms = std::env::var("RYNIR_TEST_MOUSE_HOLD_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                                if held < Duration::from_millis(hold_ms) {
+                                    raw.events.push(egui::Event::PointerMoved(b));
+                                    holding = true;
+                                } else {
+                                    raw.events.push(btn(b, false));
+                                }
+                            }
                             _ => {}
                         }
-                        if *step <= 16 {
+                        if holding {
+                            _ctx.request_repaint();
+                        } else if *step <= 16 {
                             *step += 1;
                             _ctx.request_repaint();
                         }
@@ -2581,7 +2595,9 @@ impl eframe::App for RynirApp {
             // (prófun: RYNIR_TEST_MAX_SECS lengir hámarksbiðina, t.d. fyrir stóra talgreiningu)
             let max_wait = std::env::var("RYNIR_TEST_MAX_SECS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(180);
             let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20)) && (!captions_busy || waited > Duration::from_secs(max_wait));
-            if self.frame_count >= 120 && ready && !self.screenshot_sent {
+            // ekki taka mynd af földum glugga (stærð 0 lætur teiknisafnið hrynja)
+            let visible = ctx.input(|i| i.viewport().minimized != Some(true) && i.screen_rect().width() >= 1.0 && i.screen_rect().height() >= 1.0);
+            if self.frame_count >= 120 && ready && visible && !self.screenshot_sent {
                 self.screenshot_sent = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             }

@@ -525,7 +525,7 @@ fn filters_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 if resp.clicked() && sel_visual {
                     let kk = *k;
                     app.modify_selected(|c| c.filter = kk.map(|kind| FilterSel { kind, intensity: 100.0 }));
-                    app.insp_tab = 2;
+                    app.insp_goto = Some("Adjust");
                 }
             }
         });
@@ -667,11 +667,17 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
                 (Content::Media { .. }, k) => {
                     let mk = k.and_then(|k| k.0);
                     let is_video = mk == Some(MediaKind::Video) && c.freeze.is_none();
-                    let tabs: Vec<&str> = if is_video { vec!["Video", "Audio", "Speed", "Adjust", "Transition"] } else { vec!["Video", "Adjust", "Transition"] };
+                    let tabs: Vec<&str> = if is_video { vec!["Video", "Mask", "Audio", "Speed", "Adjust", "Transition"] } else { vec!["Video", "Mask", "Adjust", "Transition"] };
+                    if let Some(want) = app.insp_goto.take() {
+                        if let Some(i) = tabs.iter().position(|t| *t == want) {
+                            app.insp_tab = i;
+                        }
+                    }
                     inspector_tabs(app, ui, &tabs);
                     let tab = tabs[app.insp_tab.min(tabs.len() - 1)];
                     body(ui, |ui| match tab {
                         "Video" => transform_panel(app, ui, true),
+                        "Mask" => mask_panel(app, ui),
                         "Audio" => audio_basic(app, ui),
                         "Speed" => speed_panel(app, ui),
                         "Adjust" => adjust_controls(app, ui),
@@ -819,6 +825,57 @@ fn transform_panel(app: &mut App, ui: &mut egui::Ui, media: bool) {
         });
         if ui.button("Reset transform").clicked() {
             c.tf = Transform::default();
+        }
+        false
+    });
+}
+
+/// Maski: teiknaður með Bezier-penna í spilaranum, með mjúkri brún (feather).
+fn mask_panel(app: &mut App, ui: &mut egui::Ui) {
+    let Some(id) = app.selected else { return };
+    // meðan þessi flipi er opinn teikna smellir í spilaranum maskann
+    app.mask_edit = Some(id);
+    let mask = app.project.clip(id).and_then(|c| c.mask.clone());
+    section(ui, "Mask");
+    let help = match &mask {
+        None => "Click in the picture to add points. Click and drag to make a curve. Click the first point to close the mask: only what is inside it is shown.",
+        Some(m) if !m.closed => "Keep clicking to add points (drag for a curve), or click on the line to add one in between. Click the first point to close the mask.",
+        Some(_) => "Click on the line to add a point. Drag points or handles to change the shape. Double-click a point: sharp corner / smooth curve. Right-click a point to remove it. Alt + drag a handle to break the curve.",
+    };
+    ui.label(RichText::new(help).size(11.0).color(theme::TEXT_DIM));
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Start from").size(12.0).color(theme::TEXT_DIM));
+        if ui.button("Rectangle").clicked() {
+            app.checkpoint();
+            let keep = mask.as_ref().map(|m| (m.feather, m.invert)).unwrap_or((0.0, false));
+            if let Some(c) = app.project.clip_mut(id) {
+                c.mask = Some(Mask { feather: keep.0, invert: keep.1, ..Mask::rectangle() });
+            }
+            app.mask_point = None;
+        }
+        if ui.button("Ellipse").clicked() {
+            app.checkpoint();
+            let keep = mask.as_ref().map(|m| (m.feather, m.invert)).unwrap_or((0.0, false));
+            if let Some(c) = app.project.clip_mut(id) {
+                c.mask = Some(Mask { feather: keep.0, invert: keep.1, ..Mask::ellipse() });
+            }
+            app.mask_point = None;
+        }
+    });
+    let Some(_) = mask else { return };
+    edit_clip(app, ui, |ui, c, _| {
+        let Some(m) = c.mask.as_mut() else { return false };
+        slider_row(ui, "Feather", &mut m.feather, 0.0..=300.0, " px", 0).on_hover_text("Soft edge: how far the mask fades out");
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Invert").size(12.0).color(theme::TEXT_DIM)));
+            ui.checkbox(&mut m.invert, "").on_hover_text("Show everything except what is inside the mask");
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("{} points{}", m.points.len(), if m.closed { "" } else { " — not closed yet" })).size(11.0).color(theme::TEXT_FAINT));
+        ui.add_space(4.0);
+        if ui.button("Remove mask").clicked() {
+            c.mask = None;
         }
         false
     });

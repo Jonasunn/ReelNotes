@@ -55,9 +55,16 @@ Interface in **English** and **Icelandic**.
 - Double-click a video in the library (or drag it onto the Edit tab, or drop files from
   Explorer/Finder) to put it at the end of the timeline.
 - Multi-track timeline: main track, overlays, text, stickers, effects and audio. Move, trim,
-  split (`Ctrl+B`), copy/paste, delete, undo/redo, zoom and snapping.
+  split (`Ctrl+B`), copy/paste, delete, undo/redo, zoom and snapping. A scrollbar under the
+  timeline moves through long projects, and dragging the playhead or a clip to the edge
+  scrolls the timeline along.
 - Per clip: position, scale, rotation, opacity, mirror; volume and fades; speed; colour
   adjustment and filters; transitions between clips; freeze frame.
+- **Masks** (*Mask* tab): draw a mask on a clip with a Bezier pen right in the picture
+  (click for points, click and drag for curves, click the first point to close, click on the
+  line to add a point in between), with
+  **feather** for a soft edge, invert, and rectangle/ellipse starting shapes. The mask follows
+  the clip when it is moved, scaled or rotated, and the export looks the same as the preview.
 - Text with a choice of fonts (or any font file), size, colour, bold, outline and a dark
   background. Text wraps so it always stays inside the picture.
 - **Automatic captions** (*Text → Auto captions*): speech is recognised on the computer with

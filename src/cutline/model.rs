@@ -379,6 +379,110 @@ pub struct Clip {
     pub adjust: Adjust,
     pub filter: Option<FilterSel>,
     pub transition_in: Option<Transition>,
+    /// Maski teiknaður með Bezier-penna; aðeins það sem er innan hans sést.
+    #[serde(default)]
+    pub mask: Option<Mask>,
+}
+
+/// Einn punktur á maska. Allt í hnitum myndarinnar sjálfrar (0..1 yfir breidd og hæð,
+/// eins og hún birtist, á undan snúningi), svo maskinn fylgir myndinni þegar hún er
+/// færð, stækkuð eða snúið.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub struct MaskPoint {
+    pub p: [f32; 2],
+    /// Handföng sem fjarlægð frá punktinum (0,0 = skarpt horn).
+    pub h_in: [f32; 2],
+    pub h_out: [f32; 2],
+}
+
+impl MaskPoint {
+    pub fn corner(x: f32, y: f32) -> MaskPoint {
+        MaskPoint { p: [x, y], h_in: [0.0, 0.0], h_out: [0.0, 0.0] }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Mask {
+    pub points: Vec<MaskPoint>,
+    /// Lokaður (smellt á fyrsta punktinn). Opinn maski hefur engin áhrif enn.
+    pub closed: bool,
+    /// Mjúk brún í dílum á 1080 díla hárri mynd.
+    pub feather: f32,
+    /// Snúa við: allt sést nema það sem er innan maskans.
+    pub invert: bool,
+}
+
+impl Default for Mask {
+    fn default() -> Self {
+        Mask { points: vec![], closed: false, feather: 0.0, invert: false }
+    }
+}
+
+impl Mask {
+    /// Hefur maskinn áhrif á myndina?
+    pub fn active(&self) -> bool {
+        self.closed && self.points.len() >= 3
+    }
+    pub fn rectangle() -> Mask {
+        let (a, b) = (0.15, 0.85);
+        Mask { points: vec![MaskPoint::corner(a, a), MaskPoint::corner(b, a), MaskPoint::corner(b, b), MaskPoint::corner(a, b)], closed: true, ..Default::default() }
+    }
+    pub fn ellipse() -> Mask {
+        let r = 0.35;
+        let k = r * 0.552_284_8;
+        let pts = vec![
+            MaskPoint { p: [0.5 + r, 0.5], h_in: [0.0, -k], h_out: [0.0, k] },
+            MaskPoint { p: [0.5, 0.5 + r], h_in: [k, 0.0], h_out: [-k, 0.0] },
+            MaskPoint { p: [0.5 - r, 0.5], h_in: [0.0, k], h_out: [0.0, -k] },
+            MaskPoint { p: [0.5, 0.5 - r], h_in: [-k, 0.0], h_out: [k, 0.0] },
+        ];
+        Mask { points: pts, closed: true, ..Default::default() }
+    }
+    /// Lína maskans sem margir beinir bútar (hnit 0..1), `steps` á hvern Bezier-bút.
+    pub fn flatten(&self, steps: usize) -> Vec<[f32; 2]> {
+        let n = self.points.len();
+        let mut out = vec![];
+        if n == 0 {
+            return out;
+        }
+        let segs = if self.closed { n } else { n - 1 };
+        out.push(self.points[0].p);
+        for i in 0..segs {
+            let a = self.points[i];
+            let b = self.points[(i + 1) % n];
+            let p0 = a.p;
+            let p1 = [a.p[0] + a.h_out[0], a.p[1] + a.h_out[1]];
+            let p2 = [b.p[0] + b.h_in[0], b.p[1] + b.h_in[1]];
+            let p3 = b.p;
+            let straight = a.h_out == [0.0, 0.0] && b.h_in == [0.0, 0.0];
+            let k = if straight { 1 } else { steps.max(1) };
+            for s in 1..=k {
+                out.push(bezier(p0, p1, p2, p3, s as f32 / k as f32));
+            }
+        }
+        out
+    }
+    /// Fingrafar fyrir skyndiminni.
+    pub fn hash(&self) -> u64 {
+        let mut h: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut feed = |v: u32| h = (h ^ v as u64).wrapping_mul(1099511628211);
+        for p in &self.points {
+            for v in [p.p, p.h_in, p.h_out] {
+                feed(v[0].to_bits());
+                feed(v[1].to_bits());
+            }
+        }
+        feed(self.closed as u32);
+        feed(self.invert as u32 + 7);
+        feed(self.feather.to_bits());
+        h
+    }
+}
+
+pub fn bezier(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], t: f32) -> [f32; 2] {
+    let u = 1.0 - t;
+    let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    [a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]]
 }
 
 impl Clip {
@@ -400,6 +504,7 @@ impl Clip {
             adjust: Adjust::default(),
             filter: None,
             transition_in: None,
+            mask: None,
         }
     }
     pub fn end(&self) -> f64 {

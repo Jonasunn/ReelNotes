@@ -65,6 +65,28 @@ pub enum Drag {
     TrimR { clip: u64, dur: f64 },
     PreviewMove { clip: u64, start_x: f32, start_y: f32, origin: egui::Pos2 },
     PreviewScale { clip: u64, anchor: egui::Pos2, dir: egui::Vec2, w0: f32, h0: f32, scale0: f32, sx0: f32, sy0: f32, rot: f32 },
+    /// Nýr maskapunktur: dregið til að toga út handföng (Bezier).
+    MaskNew { clip: u64, idx: usize },
+    /// Maskapunktur færður.
+    MaskPoint { clip: u64, idx: usize, grab: [f32; 2] },
+    /// Handfang dregið (out = handfangið á eftir punktinum).
+    MaskHandle { clip: u64, idx: usize, out: bool },
+}
+
+/// Maski sem á að setja á mynd í forskoðun.
+#[derive(Clone, Copy)]
+pub struct MaskUse<'a> {
+    pub mask: &'a Mask,
+    /// Mjúk brún sem hlutfall af breidd myndarinnar.
+    pub feather_frac: f32,
+    pub flip: bool,
+}
+
+impl MaskUse<'_> {
+    fn key(&self) -> u64 {
+        let f = (self.feather_frac * 2000.0).round() as u64;
+        self.mask.hash() ^ f.wrapping_mul(0x100_0000_01b3) ^ (self.flip as u64) << 63
+    }
 }
 
 pub struct ExportUi {
@@ -93,6 +115,14 @@ pub struct App {
     pub left_tab: LeftTab,
     pub left_sub: usize,
     pub insp_tab: usize,
+    /// Opna þennan flipa (eftir nafni) næst þegar spjaldið er teiknað.
+    pub insp_goto: Option<&'static str>,
+    /// Maskaflipinn er opinn fyrir þessa klippu: smellir í spilaranum teikna maskann.
+    pub mask_edit: Option<u64>,
+    /// Valinn punktur maskans (sýndur fylltur).
+    pub mask_point: Option<usize>,
+    /// Reiknaðir maskar: (fingrafar, breidd, hæð) → gegnsæi.
+    pub mask_cache: HashMap<(u64, usize, usize), Arc<Vec<u8>>>,
     pub drag: Drag,
     pub media_drag: Option<u64>,
     pub full_preview: bool,
@@ -180,6 +210,7 @@ pub fn adj_hash(a: &Adjust) -> u64 {
 
 impl App {
     pub fn new(autosave_path: Option<PathBuf>, data_dir: PathBuf) -> App {
+        let captions = crate::cutline::captions::CaptionUi::load(&data_dir);
         let screenshot: Option<PathBuf> = None;
         let (loader_tx, loader_rx) = channel();
         let videos = std::env::var("USERPROFILE")
@@ -214,6 +245,10 @@ impl App {
             waves: HashMap::new(),
             raw_frames: HashMap::new(),
             textures: HashMap::new(),
+            mask_edit: None,
+            insp_goto: None,
+            mask_point: None,
+            mask_cache: HashMap::new(),
             last_good: HashMap::new(),
             item_tex: HashMap::new(),
             ui_tex: HashMap::new(),
@@ -239,7 +274,7 @@ impl App {
             autosaved: None,
             last_autosave: Instant::now(),
             data_dir,
-            captions: Default::default(),
+            captions,
             saved_json: None,
             dirty: false,
             confirm: None,
@@ -393,6 +428,7 @@ impl App {
             return;
         }
         self.pause();
+        self.captions.save(&self.data_dir);
         self.captions.error = None;
         self.captions.progress = 0.0;
         self.captions.status = "Starting…".into();
@@ -902,7 +938,7 @@ impl App {
         }
         self.project.pack_main();
         self.selected = Some(id);
-        self.insp_tab = 3;
+        self.insp_goto = Some("Transition");
         self.toast(format!("{} added", kind.name()));
     }
 
@@ -974,6 +1010,28 @@ impl App {
                 self.save_to(PathBuf::from(f));
             }
         }
+        // Test: RYNIR_TEST_MASK="ellipse:40" (or "rect:0", "pen") puts a mask with this feather on
+        // the first clip, selects it and opens the Mask tab ("pen" only opens the tab).
+        if let Ok(spec) = std::env::var("RYNIR_TEST_MASK") {
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if self.importing == 0 && self.auto_place.is_empty() && self.clip_count() > 0 && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let (shape, feather) = spec.split_once(':').unwrap_or((spec.as_str(), "0"));
+                let feather = feather.parse::<f32>().unwrap_or(0.0);
+                let first = self.project.tracks.iter().find(|t| t.kind == TrackKind::Main).and_then(|t| t.clips.first()).map(|c| c.id);
+                if let Some(id) = first {
+                    let m = match shape {
+                        "rect" => Some(Mask::rectangle()),
+                        "ellipse" => Some(Mask::ellipse()),
+                        _ => None,
+                    };
+                    if let (Some(m), Some(c)) = (m, self.project.clip_mut(id)) {
+                        c.mask = Some(Mask { feather, invert: std::env::var_os("RYNIR_TEST_MASK_INVERT").is_some(), ..m });
+                    }
+                    self.selected = Some(id);
+                    self.insp_goto = Some("Mask");
+                }
+            }
+        }
         // Test: RYNIR_TEST_EXPORT=<folder> exports once the clips (and captions) are in, and writes
         // the outcome to <folder>/result.txt.
         if let Some(dir) = std::env::var_os("RYNIR_TEST_EXPORT").map(PathBuf::from) {
@@ -1043,8 +1101,9 @@ impl App {
     }
 
     /// A picture of the media at source time `src_t`, with colour adjustment applied.
-    pub fn media_texture(&mut self, ctx: &egui::Context, clip: &Clip, m: &Media, src_t: f64, adj: &Adjust) -> Option<egui::TextureId> {
-        let ah = adj_hash(adj);
+    pub fn media_texture(&mut self, ctx: &egui::Context, clip: &Clip, m: &Media, src_t: f64, adj: &Adjust, mask: Option<MaskUse>) -> Option<egui::TextureId> {
+        // maskinn er hluti af lyklinum: sama mynd með öðrum maska fær aðra áferð
+        let ah = adj_hash(adj) ^ mask.map(|mu| mu.key()).unwrap_or(0);
         let (key, raw) = match m.kind {
             MediaKind::Image => (TexKey { src: m.id, tick: -1, adj: ah }, self.stills.get(&m.id).cloned()),
             MediaKind::Video => {
@@ -1069,7 +1128,7 @@ impl App {
                             let arc = Arc::new(img);
                             self.raw_frames.insert(k, (arc.clone(), self.frame_no));
                             let tk = TexKey { src: m.id, tick: k.tick, adj: ah };
-                            self.upload(ctx, tk, &arc, adj);
+                            self.upload(ctx, tk, &arc, adj, mask);
                             self.last_good.insert(clip.id, tk);
                         }
                     }
@@ -1097,7 +1156,7 @@ impl App {
             return Some(t.0.id());
         }
         if let Some(raw) = raw {
-            self.upload(ctx, key, &raw, adj);
+            self.upload(ctx, key, &raw, adj, mask);
             self.last_good.insert(clip.id, key);
             return self.textures.get(&key).map(|t| t.0.id());
         }
@@ -1106,19 +1165,39 @@ impl App {
         self.textures.get(&lg).map(|t| t.0.id())
     }
 
-    fn upload(&mut self, ctx: &egui::Context, key: TexKey, raw: &Rgba, adj: &Adjust) {
+    fn upload(&mut self, ctx: &egui::Context, key: TexKey, raw: &Rgba, adj: &Adjust, mask: Option<MaskUse>) {
         if self.textures.contains_key(&key) {
             return;
         }
-        let img = if adj.is_neutral() {
+        let alpha = mask.and_then(|mu| self.mask_alpha(mu, raw.w, raw.h));
+        let img = if adj.is_neutral() && alpha.is_none() {
             ColorImage::from_rgba_unmultiplied([raw.w, raw.h], &raw.px)
         } else {
             let mut c = Rgba { w: raw.w, h: raw.h, px: raw.px.clone() };
-            raster::apply_adjust(&mut c, adj);
+            if !adj.is_neutral() {
+                raster::apply_adjust(&mut c, adj);
+            }
+            if let Some(a) = &alpha {
+                raster::apply_mask(&mut c, a);
+            }
             ColorImage::from_rgba_unmultiplied([c.w, c.h], &c.px)
         };
         let t = ctx.load_texture(format!("f{}_{}_{}", key.src, key.tick, key.adj), img, TextureOptions::LINEAR);
         self.textures.insert(key, (t, self.frame_no));
+    }
+
+    /// Gegnsæi maskans fyrir mynd af þessari stærð (geymt, svo það er ekki reiknað í hverjum ramma).
+    fn mask_alpha(&mut self, mu: MaskUse, w: usize, h: usize) -> Option<Arc<Vec<u8>>> {
+        let k = (mu.key(), w, h);
+        if let Some(a) = self.mask_cache.get(&k) {
+            return Some(a.clone());
+        }
+        let a = Arc::new(raster::mask_alpha(mu.mask, w, h, mu.feather_frac * w as f32, mu.flip)?);
+        if self.mask_cache.len() > 48 {
+            self.mask_cache.clear();
+        }
+        self.mask_cache.insert(k, a.clone());
+        Some(a)
     }
 
     /// Texture for a text or sticker clip, drawn for a canvas `canvas_w` × `canvas_h` px.
@@ -1528,6 +1607,8 @@ impl App {
         theme::apply_ui(ui);
 
         crate::cutline::panels::top_bar(self, ui);
+        // maskaflipinn setur þetta aftur í hverjum ramma meðan hann er opinn
+        self.mask_edit = None;
         if !self.full_preview {
             crate::cutline::timeline::timeline_panel(self, ui);
             crate::cutline::panels::left_panel(self, ui);

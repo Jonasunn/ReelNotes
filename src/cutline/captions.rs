@@ -38,8 +38,10 @@ pub const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
 pub const VAD_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
 pub const VAD_SHA256: &str = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
 pub const VAD_SIZE: u64 = 885_098;
-/// Neighbouring speech pieces are recognised together up to this length (seconds).
-pub const CHUNK_MAX_S: f64 = 15.0;
+/// Neighbouring speech pieces are recognised together up to this length (seconds). Measured on
+/// Icelandic: in longer chunks of real speech (pauses, music, several people) the model often
+/// stops halfway and drops the rest of the chunk; with 6 s almost everything is heard.
+pub const CHUNK_MAX_S: f64 = 6.0;
 
 pub fn find_vad(data_dir: &Path) -> Option<PathBuf> {
     let p = data_dir.join("whisper").join(VAD_FILE);
@@ -242,7 +244,37 @@ pub struct CaptionUi {
 
 impl Default for CaptionUi {
     fn default() -> Self {
-        CaptionUi { language: 0, quality: 1, look: 0, words_per_caption: 3, running: None, status: String::new(), progress: 0.0, error: None }
+        // Sjálfgefið: íslenska með íslenska líkaninu (almennu líkönin gera margar villur á íslensku)
+        CaptionUi { language: 1, quality: ICELANDIC, look: 0, words_per_caption: 3, running: None, status: String::new(), progress: 0.0, error: None }
+    }
+}
+
+/// Val notandans í myndatextaglugganum, munað milli skipta (`captions.json` í gagnamöppunni).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedChoice {
+    language: usize,
+    quality: usize,
+    look: usize,
+    words_per_caption: usize,
+}
+
+impl CaptionUi {
+    pub fn load(data_dir: &Path) -> CaptionUi {
+        let mut c = CaptionUi::default();
+        if let Some(s) = std::fs::read(data_dir.join("captions.json")).ok().and_then(|b| serde_json::from_slice::<SavedChoice>(&b).ok()) {
+            c.language = s.language.min(LANGUAGES.len() - 1);
+            c.quality = s.quality.min(MODELS.len() - 1);
+            c.look = s.look.min(LOOKS.len() - 1);
+            c.words_per_caption = s.words_per_caption.clamp(1, 6);
+        }
+        c
+    }
+    pub fn save(&self, data_dir: &Path) {
+        let s = SavedChoice { language: self.language, quality: self.quality, look: self.look, words_per_caption: self.words_per_caption };
+        if let Ok(b) = serde_json::to_vec_pretty(&s) {
+            let _ = std::fs::create_dir_all(data_dir);
+            let _ = std::fs::write(data_dir.join("captions.json"), b);
+        }
     }
 }
 
@@ -519,7 +551,9 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
         names.push(name);
     }
     let mut cmd = media::command(whisper);
-    cmd.current_dir(work).arg("-m").arg(model).args(["-l", lang, "-oj", "-np", "-t", &threads.to_string()]);
+    // -nt: engir tímar frá líkaninu (orðunum er dreift á talið). Íslenska líkanið var þjálfað
+    // án tíma og hoppar þá oft yfir hluta af talinu; án þeirra fækkaði villum úr 16% í 11%.
+    cmd.current_dir(work).arg("-m").arg(model).args(["-l", lang, "-nt", "-oj", "-np", "-t", &threads.to_string()]);
     for name in &names {
         cmd.arg("-f").arg(name);
     }

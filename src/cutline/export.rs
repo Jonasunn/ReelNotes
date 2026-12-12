@@ -226,6 +226,20 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                     }
                 }
                 chain.push("format=rgba".into());
+                // Maski: gegnsæismynd í sömu stærð og klippan, sett á með alphamerge (eftir
+                // speglun, á undan snúningi), sama mynd og forskoðunin notar.
+                let split = chain.len();
+                let mut mask_in = None;
+                if let (Content::Media { .. }, Some(mk)) = (&c.content, c.mask.as_ref().filter(|m| m.active())) {
+                    let (mw, mh) = (even(pw), even(ph));
+                    if let Some(a) = raster::mask_alpha(mk, mw as usize, mh as usize, mk.feather * ch as f32 / 1080.0, false) {
+                        let name = format!("m{}.png", c.id);
+                        image::save_buffer(tmp.join(&name), &a, mw, mh, image::ColorType::L8).map_err(|e| e.to_string())?;
+                        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", len + 1.0), "-i".into(), name]);
+                        mask_in = Some(n_in);
+                        n_in += 1;
+                    }
+                }
                 if c.tf.rotation.abs() > 0.01 {
                     chain.push(format!("rotate={:.6}:c=none:ow=rotw({:.6}):oh=roth({:.6})", c.tf.rotation.to_radians(), c.tf.rotation.to_radians(), c.tf.rotation.to_radians()));
                 }
@@ -241,7 +255,14 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                     chain.push(format!("fade=t=out:st={:.3}:d={d:.3}:alpha=1", (c.dur - d).max(0.0)));
                 }
                 chain.push(format!("setpts=PTS+{:.4}/TB", c.start));
-                graph.push(format!("[{input_idx}:v]{}[v{layer}]", chain.join(",")));
+                if let Some(mi) = mask_in {
+                    graph.push(format!("[{input_idx}:v]{}[pre{layer}]", chain[..split].join(",")));
+                    graph.push(format!("[{mi}:v]format=gray,setpts=PTS-STARTPTS[mk{layer}]"));
+                    let rest = if chain.len() > split { chain[split..].join(",") } else { "null".into() };
+                    graph.push(format!("[pre{layer}][mk{layer}]alphamerge,{rest}[v{layer}]"));
+                } else {
+                    graph.push(format!("[{input_idx}:v]{}[v{layer}]", chain.join(",")));
+                }
                 let x = format!("(W-w)/2+{:.2}", c.tf.x * cw as f32);
                 let y = format!("(H-h)/2+{:.2}", c.tf.y * ch as f32);
                 let next = format!("c{layer}");

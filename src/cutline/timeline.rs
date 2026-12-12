@@ -10,6 +10,10 @@ use std::sync::Arc;
 const HEADER_W: f32 = 96.0;
 const RULER_H: f32 = 26.0;
 const EDGE: f32 = 7.0;
+/// Hæð skrunstikunnar neðst á tímalínunni.
+const SCROLLBAR_H: f32 = 16.0;
+/// Þegar dregið er svona nálægt brún tímalínunnar skrunar hún sjálf í þá átt.
+const AUTOSCROLL_EDGE: f32 = 40.0;
 
 pub fn row_height(k: TrackKind) -> f32 {
     match k {
@@ -188,10 +192,16 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, theme::PANEL_DARK);
     let ruler = Rect::from_min_max(pos2(area.left() + HEADER_W, area.top()), pos2(area.right(), area.top() + RULER_H));
-    let body = Rect::from_min_max(pos2(area.left(), ruler.bottom()), area.max);
+    // neðst: skrunstika yfir alla lengd verkefnisins
+    let body = Rect::from_min_max(pos2(area.left(), ruler.bottom()), pos2(area.right(), area.bottom() - SCROLLBAR_H));
     let lane_left = area.left() + HEADER_W;
+    let bar = Rect::from_min_max(pos2(lane_left, area.bottom() - SCROLLBAR_H), area.max);
     let zoom = app.zoom;
     let x_of = |t: f64, sx: f32| lane_left + 12.0 + t as f32 * zoom - sx;
+    // hversu langt má skruna: til enda verkefnisins og hálfan glugga í viðbót
+    let view_w = (area.right() - lane_left).max(1.0);
+    let content_w = app.project.duration() as f32 * zoom + 12.0 + view_w * 0.5;
+    let max_scroll = (content_w - view_w).max(0.0);
 
     // input: wheel
     let resp = ui.interact(area, ui.id().with("tl"), Sense::click_and_drag());
@@ -225,6 +235,45 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             app.scroll_x += x - (lane_left + 60.0);
         }
     }
+    // Dregið að brún (spilunarlínan, klippa eða endi hennar): tímalínan skrunar sjálf í þá
+    // átt, hraðar eftir því sem músin er nær brúninni eða út fyrir hana.
+    let dragging = matches!(app.drag, Drag::Scrub | Drag::Move { .. } | Drag::TrimL { .. } | Drag::TrimR { .. }) && ctx.input(|i| i.pointer.primary_down());
+    if dragging {
+        if let Some(p) = ctx.pointer_latest_pos() {
+            let right = area.right() - AUTOSCROLL_EDGE;
+            let left = lane_left + AUTOSCROLL_EDGE;
+            if p.x > right {
+                app.scroll_x += ((p.x - right) * 0.35).clamp(3.0, 60.0);
+                ctx.request_repaint();
+            } else if p.x < left && app.scroll_x > 0.0 {
+                app.scroll_x -= ((left - p.x) * 0.35).clamp(3.0, 60.0);
+                ctx.request_repaint();
+            }
+        }
+    }
+    // skrunstikan: dragðu hnúðinn, eða smelltu á stikuna til að stökkva þangað
+    let show_bar = max_scroll > 1.0;
+    let thumb_w = (bar.width() * view_w / content_w.max(view_w)).clamp(30.0, bar.width());
+    let track_room = (bar.width() - thumb_w).max(1.0);
+    let bar_resp = ui.interact(bar, ui.id().with("tl_scrollbar"), Sense::click_and_drag());
+    if show_bar {
+        if let Some(p) = bar_resp.interact_pointer_pos() {
+            if bar_resp.drag_started() || bar_resp.clicked() {
+                let thumb_x = bar.left() + track_room * (app.scroll_x / max_scroll).clamp(0.0, 1.0);
+                let on_thumb = p.x >= thumb_x && p.x <= thumb_x + thumb_w;
+                // smellt utan hnúðsins: hann miðjast þar
+                let grab = if on_thumb { p.x - thumb_x } else { thumb_w / 2.0 };
+                ui.data_mut(|d| d.insert_temp(ui.id().with("tl_scroll_grab"), grab));
+            }
+            if bar_resp.dragged() || bar_resp.clicked() || bar_resp.drag_started() {
+                let grab: f32 = ui.data(|d| d.get_temp(ui.id().with("tl_scroll_grab"))).unwrap_or(thumb_w / 2.0);
+                app.scroll_x = ((p.x - grab - bar.left()) / track_room).clamp(0.0, 1.0) * max_scroll;
+            }
+        }
+    }
+    // á meðan klippa er dregin má fara aðeins fram yfir endann (til að setja hana aftar)
+    let limit = if dragging { max_scroll + view_w } else { max_scroll };
+    app.scroll_x = app.scroll_x.clamp(0.0, limit);
     let sx = app.scroll_x;
     let t_of = |x: f32| ((x - lane_left - 12.0 + sx) / zoom) as f64;
 
@@ -571,7 +620,7 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     // playhead
     let px = x_of(app.playhead, sx);
     if px >= lane_left && px <= area.right() {
-        painter.line_segment([pos2(px, ruler.top() + 6.0), pos2(px, area.bottom())], Stroke::new(1.0, Color32::WHITE));
+        painter.line_segment([pos2(px, ruler.top() + 6.0), pos2(px, body.bottom())], Stroke::new(1.0, Color32::WHITE));
         let hr = Rect::from_center_size(pos2(px, ruler.top() + 9.0), vec2(10.0, 12.0));
         painter.add(Shape::convex_polygon(
             vec![hr.left_top(), hr.right_top(), pos2(hr.right(), hr.bottom() - 4.0), pos2(hr.center().x, hr.bottom()), pos2(hr.left(), hr.bottom() - 4.0)],
@@ -581,6 +630,22 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     // header divider
     painter.line_segment([pos2(lane_left - 1.0, area.top()), pos2(lane_left - 1.0, area.bottom())], Stroke::new(1.0, theme::LINE));
+
+    // ---------- skrunstikan (teiknuð síðast svo ekkert hylji hana)
+    if show_bar {
+        let bp = painter.with_clip_rect(bar);
+        bp.rect_filled(bar, 0.0, theme::PANEL_DARK);
+        bp.rect_filled(bar.shrink2(vec2(4.0, 3.0)), 5.0, theme::PANEL);
+        let thumb_x = bar.left() + track_room * (sx / max_scroll.max(1.0)).clamp(0.0, 1.0);
+        let thumb = Rect::from_min_max(pos2(thumb_x, bar.top() + 3.0), pos2(thumb_x + thumb_w, bar.bottom() - 3.0));
+        let hot = bar_resp.hovered() || bar_resp.dragged();
+        let col = if hot { Color32::from_rgb(0x8A, 0x92, 0x9E) } else { Color32::from_rgb(0x5E, 0x66, 0x72) };
+        bp.rect_filled(thumb, 5.0, col);
+        // spilunarlínan sýnd sem lítið merki á stikunni
+        let total = (content_w - 12.0).max(1.0);
+        let px = bar.left() + bar.width() * ((app.playhead as f32 * zoom) / total).clamp(0.0, 1.0);
+        bp.line_segment([pos2(px, bar.top() + 1.0), pos2(px, bar.bottom() - 1.0)], Stroke::new(2.0, theme::ACCENT));
+    }
 }
 
 fn track_is_main_magnet(app: &App, ti: usize) -> bool {
