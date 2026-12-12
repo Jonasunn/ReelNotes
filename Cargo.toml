@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.3.8"
+version = "0.3.9"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -18,6 +18,8 @@ rfd = "0.15"
 rodio = { version = "0.19", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 ab_glyph = "0.2"
+# Gátsumma sóttra talgreiningarlíkana.
+sha2 = "0.10"
 # Útsendingarvistföng staðarnetsins, til að finna aðra ReelNotes á netinu (ping).
 if-addrs = "0.13"
 base64 = "0.22"

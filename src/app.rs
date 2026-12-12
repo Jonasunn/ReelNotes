@@ -284,6 +284,8 @@ pub struct RynirApp {
     pub lib_select_scroll: bool,
     /// Myndband sem bíður staðfestingar á eyðingu („Eyða…“ í safninu).
     pub delete_confirm: Option<PathBuf>,
+    /// Myndbönd sem verið er að færa í bakgrunni (frá, til, niðurstaða, var opið).
+    pub move_rx: Vec<Receiver<(PathBuf, PathBuf, Result<(), String>, bool)>>,
     /// „Ný mappa…“: mappan sem nýja mappan fer í, nafnið sem verið er að skrifa og villa.
     pub new_folder_in: Option<PathBuf>,
     pub new_folder_name: String,
@@ -447,6 +449,7 @@ impl RynirApp {
             lib_select: None,
             lib_select_scroll: false,
             delete_confirm: None,
+            move_rx: Vec::new(),
             new_folder_in: None,
             new_folder_name: String::new(),
             new_folder_error: None,
@@ -1458,6 +1461,84 @@ impl RynirApp {
         }
     }
 
+    /// Færir myndband (dregið í safninu) í aðra möppu, ásamt athugasemdum þess.
+    pub fn move_video(&mut self, ctx: &egui::Context, src: &Path, dir: &Path) {
+        let Some(name) = src.file_name().map(|n| n.to_os_string()) else { return };
+        let shown = name.to_string_lossy().to_string();
+        let folder = crate::browser::crumb_label(dir);
+        if src.parent() == Some(dir) {
+            return;
+        }
+        let dst = dir.join(&name);
+        if dst.exists() {
+            self.say(crate::tf!("„{shown}“ er þegar til í {folder} – ekkert fært.", "\"{shown}\" already exists in {folder} – nothing was moved."));
+            return;
+        }
+        // Myndbandið má ekki vera opið á meðan það er fært (Windows læsir skrám í notkun).
+        let was_open = self.player.as_ref().map(|p| p.info.path.as_path() == src).unwrap_or(false);
+        if was_open {
+            self.set_playing(false);
+            self.stop_audio();
+            self.player = None;
+        }
+        // Fært í bakgrunni: ef skráin er enn í notkun (t.d. spilarinn eða smámynd að loka henni)
+        // er reynt aftur í smástund. Afritað er BARA á milli drifa, og þá er frumritinu eytt –
+        // takist það ekki er afritinu eytt aftur, svo skráin sé aldrei á tveimur stöðum.
+        self.say(crate::tf!("Færi {shown}…", "Moving {shown}…"));
+        let (tx, rx) = channel();
+        let (s, d, c) = (src.to_path_buf(), dst.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = crate::library::move_video_file(&s, &d);
+            let _ = tx.send((s, d, r, was_open));
+            c.request_repaint();
+        });
+        self.move_rx.push(rx);
+    }
+
+    /// Niðurstöður flutninga sem eru í gangi í bakgrunni.
+    fn poll_moves(&mut self, ctx: &egui::Context) {
+        let mut done = vec![];
+        self.move_rx.retain(|rx| match rx.try_recv() {
+            Ok(r) => {
+                done.push(r);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        for (src, dst, r, was_open) in done {
+            let shown = dst.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let dir = dst.parent().map(Path::to_path_buf).unwrap_or_default();
+            let folder = crate::browser::crumb_label(&dir);
+            match r {
+                Ok(()) => {
+                    self.thumbs.remove(&src);
+                    self.tree_children.remove(&dir);
+                    if let Some(p) = src.parent() {
+                        self.tree_children.remove(p);
+                    }
+                    self.list_rx = None;
+                    self.start_list(ctx);
+                    self.lib_rx = None;
+                    self.start_scan(ctx);
+                    if was_open {
+                        self.open_media(&dst);
+                    }
+                    self.say(crate::tf!("{shown} var fært í {folder}", "{shown} was moved to {folder}"));
+                }
+                Err(e) => {
+                    if was_open {
+                        self.open_media(&src);
+                    }
+                    self.toast(crate::tf!("Ekki tókst að færa {shown}: {e}", "Couldn't move {shown}: {e}"), true, None);
+                }
+            }
+        }
+        if !self.move_rx.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
     /// Eyðir myndbandi (og athugasemdaskrá þess): í ruslafötuna, eða varanlega á netdrifi.
     pub fn delete_video(&mut self, ctx: &egui::Context, path: &Path) {
         // Myndbandið má ekki vera opið á meðan því er eytt (Windows læsir skrám í notkun).
@@ -2191,6 +2272,41 @@ impl eframe::App for RynirApp {
     /// Eftir drátt út úr glugganum fær egui ekki „músinni sleppt“ (stýrikerfið gleypir það),
     /// svo því er bætt við hér; annars héldi Rýnir að enn væri verið að draga.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Prófun: RYNIR_TEST_MOUSE_DRAG="x1,y1>x2,y2@3000ms" dregur með músinni frá einum stað á annan.
+        if let Ok(spec) = std::env::var("RYNIR_TEST_MOUSE_DRAG") {
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let started = *START.get_or_init(Instant::now);
+            let parse = |s: &str| -> Option<egui::Pos2> {
+                let (x, y) = s.split_once(',')?;
+                Some(egui::Pos2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+            };
+            if let Some((path, at)) = spec.split_once('@') {
+                let ms = at.trim().trim_end_matches("ms").parse::<u64>().unwrap_or(3000);
+                if let (Some((a, b)), true) = (path.split_once('>'), started.elapsed() >= Duration::from_millis(ms)) {
+                    if let (Some(a), Some(b)) = (parse(a), parse(b)) {
+                        let step = self.test_click_steps.entry(9999).or_insert(0);
+                        let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                        match *step {
+                            0 => raw.events.push(egui::Event::PointerMoved(a)),
+                            1 => raw.events.push(btn(a, true)),
+                            2..=13 => {
+                                let t = (*step - 1) as f32 / 12.0;
+                                raw.events.push(egui::Event::PointerMoved(a + (b - a) * t));
+                            }
+                            14 | 15 => raw.events.push(egui::Event::PointerMoved(b)),
+                            16 => raw.events.push(btn(b, false)),
+                            _ => {}
+                        }
+                        if *step <= 16 {
+                            *step += 1;
+                            _ctx.request_repaint();
+                        }
+                    }
+                } else {
+                    _ctx.request_repaint_after(Duration::from_millis(50));
+                }
+            }
+        }
         // Prófun: RYNIR_TEST_KEYS="Delete@100;Escape@140" ýtir á lykla í þessum römmum.
         if let Ok(spec) = std::env::var("RYNIR_TEST_KEYS") {
             let f = self.frame_count + 1;
@@ -2210,10 +2326,16 @@ impl eframe::App for RynirApp {
             let started = *START.get_or_init(Instant::now);
             let f = self.frame_count + 1;
             for (ci, c) in spec.split(';').enumerate() {
-                // „R“ á undan = hægrismellur
-                let (c, which) = match c.trim().strip_prefix('R') {
-                    Some(rest) => (rest, egui::PointerButton::Secondary),
-                    None => (c.trim(), egui::PointerButton::Primary),
+                // „R“ á undan = hægrismellur, „B“/„F“ = hliðarhnappar músarinnar (til baka/áfram)
+                let c = c.trim();
+                let (c, which) = if let Some(rest) = c.strip_prefix('R') {
+                    (rest, egui::PointerButton::Secondary)
+                } else if let Some(rest) = c.strip_prefix('B') {
+                    (rest, egui::PointerButton::Extra1)
+                } else if let Some(rest) = c.strip_prefix('F') {
+                    (rest, egui::PointerButton::Extra2)
+                } else {
+                    (c, egui::PointerButton::Primary)
                 };
                 let Some((xy, at)) = c.split_once('@') else { continue };
                 let Some((x, y)) = xy.split_once(',') else { continue };
@@ -2403,9 +2525,18 @@ impl eframe::App for RynirApp {
                 }
             }
         }
+        // Hliðarhnappar músarinnar (til baka / áfram) gera það sama og örvarnar í safninu.
+        let (mouse_back, mouse_fwd) = ctx.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
+        if mouse_back {
+            self.go_back(ctx);
+        }
+        if mouse_fwd {
+            self.go_forward(ctx);
+        }
         self.handle_keys(ctx);
         self.poll_pings(ctx);
         self.poll_lan(ctx);
+        self.poll_moves(ctx);
         if let Some(r) = self.updater.poll() {
             self.toast(crate::tf!("Ný útgáfa af ReelNotes ({}) er komin – Hjálp → Leita að uppfærslum", "A new version of ReelNotes ({}) is available – Help → Check for updates", r.version()), false, None);
         }
@@ -2447,7 +2578,9 @@ impl eframe::App for RynirApp {
                 || (std::env::var_os("RYNIR_TEST_SEND_PING").is_some() && !self.test_ping_reported && waited < Duration::from_secs(25))
                 || (std::env::var_os("RYNIR_TEST_SEND_PING_OFFLINE").is_some() && !self.outbox.is_empty() && waited < Duration::from_secs(40))
                 || (std::env::var_os("RYNIR_TEST_WAIT_SECS").and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok())).map(|s| waited < Duration::from_secs(s)).unwrap_or(false));
-            let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20)) && (!captions_busy || waited > Duration::from_secs(180));
+            // (prófun: RYNIR_TEST_MAX_SECS lengir hámarksbiðina, t.d. fyrir stóra talgreiningu)
+            let max_wait = std::env::var("RYNIR_TEST_MAX_SECS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(180);
+            let ready = waited > Duration::from_secs(2) && (video_ready || waited > Duration::from_secs(20)) && (!captions_busy || waited > Duration::from_secs(max_wait));
             if self.frame_count >= 120 && ready && !self.screenshot_sent {
                 self.screenshot_sent = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
@@ -2470,7 +2603,7 @@ impl eframe::App for RynirApp {
                 let _ = image::save_buffer(&path, &buf, w as u32, h as u32, image::ExtendedColorType::Rgba8);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if waited > Duration::from_secs(if captions_busy { 200 } else { 60 }) {
+            if waited > Duration::from_secs(if captions_busy { max_wait + 20 } else { 60 }) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }

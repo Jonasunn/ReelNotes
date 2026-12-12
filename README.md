@@ -43,6 +43,8 @@ Interface in **English** and **Icelandic**.
 - Compress videos with ffmpeg presets.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
 - New folder (right-click in the list or the folder tree → *New folder…*).
+- Move a video by dragging it onto a folder in the list or the tree (its notes go with it).
+  Dragging it out of the window hands it to Explorer/Finder or another app.
 - Windows Explorer: right-click an .mp4/.mov → **Open with ReelNotes** or **Compress for Púls
   Media** (added for the current user when ReelNotes starts; on Windows 11 under *Show more
   options*). If ReelNotes is already open, the file goes to that window.
@@ -59,8 +61,15 @@ Interface in **English** and **Icelandic**.
 - Text with a choice of fonts (or any font file), size, colour, bold, outline and a dark
   background. Text wraps so it always stays inside the picture.
 - **Automatic captions** (*Text → Auto captions*): speech is recognised on the computer with
-  [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Icelandic, English or detect). Every
-  line can be rewritten, and all captions restyled at once. Caption length and size follow the
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Icelandic, English or detect). For
+  Icelandic there is a model trained on ~1,000 hours of Icelandic speech by
+  [Language and Voice Lab, Reykjavík University](https://huggingface.co/language-and-voice-lab/whisper-large-icelandic-62640-steps-967h)
+  (CC BY 4.0), with far fewer mistakes. Voice detection
+  ([Silero VAD](https://huggingface.co/ggml-org/whisper-vad)) finds where speech is, so the
+  captions follow the speech. Every
+  line can be rewritten, and all captions restyled at once. *Word by word* look: a few words
+  at a time in capitals, with a coloured box that moves under each word as it is said (also
+  in the exported video). Caption length and size follow the
   picture's shape (16:9, 9:16, 1:1 …).
 - Picture shapes for social media (16:9, 9:16, 1:1, 4:3 …) and export to MP4/MOV with
   resolution, frame rate and quality.
@@ -178,7 +187,7 @@ Things that use the internet, and only when you ask for them:
   start-up is off by default and can be switched on in the same window.
 - **Automatic captions** downloads the speech recognition program
   ([whisper.cpp](https://github.com/ggml-org/whisper.cpp), from GitHub) and a speech model
-  (from Hugging Face) the first time you click *Create captions*. The speech itself is
+  and a voice detection model (from Hugging Face) the first time you click *Create captions*. The speech itself is
   recognised on your own computer; no audio or text is sent anywhere.
 
 ## Support

@@ -953,6 +953,19 @@ fn style_rows(ui: &mut egui::Ui, s: &mut TextStyle, id: &str) {
         ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Background").size(12.0).color(theme::TEXT_DIM)));
         ui.checkbox(&mut s.background, "").on_hover_text("Dark box behind the text");
     });
+    // Orð fyrir orð: litaður kassi undir orðinu sem er sagt
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("Highlight").size(12.0).color(theme::TEXT_DIM)));
+        ui.checkbox(&mut s.highlight, "").on_hover_text("A coloured box moves under each word as it is said");
+        let mut col = [s.highlight_color[0], s.highlight_color[1], s.highlight_color[2]];
+        if s.highlight && ui.color_edit_button_srgb(&mut col).on_hover_text("Colour of the box").changed() {
+            s.highlight_color = [col[0], col[1], col[2], 255];
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new("CAPITALS").size(12.0).color(theme::TEXT_DIM)));
+        ui.checkbox(&mut s.uppercase, "").on_hover_text("Show the text in capital letters");
+    });
 }
 
 /// Choose a font: the common ones on this computer, or any font file.
@@ -992,7 +1005,10 @@ fn captions_tab(app: &mut App, ui: &mut egui::Ui) {
             ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new("Language").size(12.0).color(theme::TEXT_DIM)));
             egui::ComboBox::from_id_salt("cap_lang").width(140.0).selected_text(LANGUAGES[app.captions.language].0).show_ui(ui, |ui| {
                 for (i, (n, _)) in LANGUAGES.iter().enumerate() {
-                    ui.selectable_value(&mut app.captions.language, i, *n);
+                    // íslenska valin: íslenska líkanið valið með (það gerir langfæstar villur)
+                    if ui.selectable_value(&mut app.captions.language, i, *n).clicked() && i == 1 {
+                        app.captions.quality = crate::cutline::captions::ICELANDIC;
+                    }
                 }
             });
         });
@@ -1000,12 +1016,33 @@ fn captions_tab(app: &mut App, ui: &mut egui::Ui) {
             ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new("Accuracy").size(12.0).color(theme::TEXT_DIM)));
             egui::ComboBox::from_id_salt("cap_q").width(140.0).selected_text(MODELS[app.captions.quality].0).show_ui(ui, |ui| {
                 for (i, (n, _, _)) in MODELS.iter().enumerate() {
-                    ui.selectable_value(&mut app.captions.quality, i, *n);
+                    if ui.selectable_value(&mut app.captions.quality, i, *n).clicked() && i == crate::cutline::captions::ICELANDIC {
+                        app.captions.language = 1;
+                    }
                 }
             });
         });
-        if app.captions.language == 1 && app.captions.quality < 2 {
-            ui.label(RichText::new("Tip: \"Best\" understands Icelandic much better.").size(11.0).color(theme::TEXT_FAINT));
+        if app.captions.quality == crate::cutline::captions::ICELANDIC {
+            ui.label(RichText::new("Trained on Icelandic speech – far fewer mistakes in Icelandic (only understands Icelandic).").size(11.0).color(theme::TEXT_FAINT));
+            ui.label(RichText::new(crate::cutline::captions::ICELANDIC_CREDIT).size(10.0).color(theme::TEXT_FAINT));
+        } else if app.captions.language == 1 {
+            ui.label(RichText::new("Tip: \"Icelandic – best\" understands Icelandic much better.").size(11.0).color(theme::TEXT_FAINT));
+        }
+        // Útlit: heilar línur, eða fá orð í einu með lituðum kassa undir orðinu sem er sagt
+        ui.horizontal(|ui| {
+            ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new("Look").size(12.0).color(theme::TEXT_DIM)));
+            egui::ComboBox::from_id_salt("cap_look").width(140.0).selected_text(crate::cutline::captions::LOOKS[app.captions.look]).show_ui(ui, |ui| {
+                for (i, n) in crate::cutline::captions::LOOKS.iter().enumerate() {
+                    ui.selectable_value(&mut app.captions.look, i, *n);
+                }
+            });
+        });
+        if app.captions.look == 1 {
+            ui.horizontal(|ui| {
+                ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new("Words").size(12.0).color(theme::TEXT_DIM)));
+                ui.add(egui::Slider::new(&mut app.captions.words_per_caption, 1..=6).suffix(" per caption"));
+            });
+            ui.label(RichText::new("Short captions in CAPITALS; a coloured box moves under each word as it is said.").size(11.0).color(theme::TEXT_FAINT));
         }
     });
     let need = missing(&app.data_dir, app.captions.quality);

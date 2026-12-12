@@ -107,6 +107,7 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     crate::compress_ui::ui_dialog(app, ctx);
     ui_delete_confirm(app, ctx);
     ui_new_folder(app, ctx);
+    crate::browser::drag_ghost(ctx);
     ui_updates(app, ctx);
     crate::panels::ui_toasts(app, ctx);
 }

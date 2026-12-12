@@ -397,7 +397,9 @@ impl App {
         self.captions.progress = 0.0;
         self.captions.status = "Starting…".into();
         let max_chars = crate::cutline::captions::max_chars_for(self.project.aspect());
-        self.captions.running = Some(crate::cutline::captions::start(jobs, self.data_dir.clone(), self.captions.quality, self.captions.language, max_chars));
+        // Orð fyrir orð: fá orð í hverjum texta; annars heilar línur.
+        let max_words = if self.captions.look == 1 { self.captions.words_per_caption.max(1) } else { 0 };
+        self.captions.running = Some(crate::cutline::captions::start(jobs, self.data_dir.clone(), self.captions.quality, self.captions.language, max_chars, max_words));
     }
 
     fn poll_captions(&mut self) {
@@ -441,7 +443,24 @@ impl App {
 
     /// Put captions on a text track of their own, replacing captions made before in the same time.
     fn place_captions(&mut self, caps: Vec<crate::cutline::captions::Caption>) {
-        let (style, tf) = self.caption_template();
+        let (mut style, tf) = self.caption_template();
+        // Útlitið sem var valið: orð fyrir orð fær kassa undir orðinu, HÁSTAFI og feitt letur
+        // (eins og í Reels/TikTok); línur eru venjulegur texti.
+        let word_look = self.captions.look == 1;
+        if word_look && !style.highlight {
+            style.uppercase = true;
+            style.bold = true;
+            style.outline = true;
+            if style.font.is_empty() && raster::available_fonts().contains(&"Impact") {
+                style.font = "Impact".into();
+            }
+            style.size = crate::cutline::captions::caption_size_for(self.project.aspect()) + 3;
+        }
+        if !word_look && style.highlight {
+            style.uppercase = false;
+        }
+        style.highlight = word_look;
+        style.words.clear();
         self.checkpoint();
         let (a, b) = (caps.first().map(|c| c.start).unwrap_or(0.0), caps.last().map(|c| c.end).unwrap_or(0.0));
         for t in self.project.tracks.iter_mut() {
@@ -458,7 +477,10 @@ impl App {
         };
         for k in caps {
             let id = self.project.id();
-            let mut c = Clip::new(id, k.start, k.end - k.start, Content::Text(TextStyle { text: k.text, ..style.clone() }));
+            // tími hvers orðs miðað við upphaf textans
+            let to_ms = |t: f64| ((t - k.start).max(0.0) * 1000.0).round() as u32;
+            let words: Vec<WordTime> = k.words.iter().map(|(a, b, w)| WordTime { text: w.clone(), start_ms: to_ms(*a), end_ms: to_ms(*b) }).collect();
+            let mut c = Clip::new(id, k.start, k.end - k.start, Content::Text(TextStyle { text: k.text, words, ..style.clone() }));
             c.tf = tf.clone();
             self.project.tracks[ti].clips.push(c);
         }
@@ -485,7 +507,8 @@ impl App {
         for c in self.project.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
             if let Content::Text(s) = &mut c.content {
                 if s.caption {
-                    *s = TextStyle { text: std::mem::take(&mut s.text), ..style.clone() };
+                    // útlitið breytist, en orðin og tímasetning þeirra halda sér
+                    *s = TextStyle { text: std::mem::take(&mut s.text), words: std::mem::take(&mut s.words), ..style.clone() };
                     c.tf.y = y;
                 }
             }
@@ -942,8 +965,11 @@ impl App {
             }
         }
         self.poll_captions();
-        // Test: RYNIR_TEST_SAVE=<file> saves the project there once the imported clips are in.
-        if self.importing == 0 && self.auto_place.is_empty() && self.clip_count() > 0 && self.project_path.is_none() {
+        // Test: RYNIR_TEST_SAVE=<file> saves the project there once the imported clips (and the
+        // captions, when RYNIR_TEST_CAPTIONS is set) are in.
+        let caps_wanted = std::env::var_os("RYNIR_TEST_CAPTIONS").is_some();
+        let caps_ready = !caps_wanted || (!self.caption_ids().is_empty() && self.captions.running.is_none()) || self.captions.error.is_some();
+        if self.importing == 0 && self.auto_place.is_empty() && self.clip_count() > 0 && self.project_path.is_none() && caps_ready {
             if let Some(f) = std::env::var_os("RYNIR_TEST_SAVE") {
                 self.save_to(PathBuf::from(f));
             }
@@ -979,7 +1005,11 @@ impl App {
         // Test: RYNIR_TEST_CAPTIONS=<accuracy 0-2> makes captions once the imported clips are in.
         if self.importing == 0 && self.auto_place.is_empty() && self.captions.running.is_none() && self.clip_count() > 0 && self.captions.status.is_empty() {
             if let Some(q) = std::env::var("RYNIR_TEST_CAPTIONS").ok().and_then(|v| v.parse::<usize>().ok()) {
-                self.captions.quality = q.min(2);
+                self.captions.quality = q.min(crate::cutline::captions::MODELS.len() - 1);
+                // RYNIR_TEST_CAPTION_LOOK=1: word by word with a highlight box
+                if let Some(l) = std::env::var("RYNIR_TEST_CAPTION_LOOK").ok().and_then(|v| v.parse::<usize>().ok()) {
+                    self.captions.look = l.min(1);
+                }
                 // RYNIR_TEST_RATIO=<n>: picture shape from RATIOS (2 = 9:16)
                 if let Some(r) = std::env::var("RYNIR_TEST_RATIO").ok().and_then(|v| v.parse::<usize>().ok()) {
                     self.project.ratio = r.min(RATIOS.len() - 1);
@@ -1105,17 +1135,23 @@ impl App {
         feed(&bucket.to_bits().to_le_bytes());
         let img = match &clip.content {
             Content::Text(s) => {
+                // Orð fyrir orð: orðið sem er sagt núna (eftir spilunarlínunni) fær kassann.
+                let word = if s.highlight { s.active_word(self.playhead - clip.start, clip.dur) } else { None };
                 feed(s.text.as_bytes());
-                feed(&[s.size as u8, (s.size >> 8) as u8, s.bold as u8, s.outline as u8, s.background as u8]);
+                feed(&[s.size as u8, (s.size >> 8) as u8, s.bold as u8, s.outline as u8, s.background as u8, s.highlight as u8, s.uppercase as u8]);
                 feed(s.font.as_bytes());
                 feed(&(max_w.round() as u32).to_le_bytes());
                 feed(&s.color);
+                feed(&s.highlight_color);
+                feed(&(word.map(|w| w as u32 + 1).unwrap_or(0)).to_le_bytes());
                 if let Some((t, sz, hh)) = self.item_tex.get(&clip.id) {
                     if *hh == h {
                         return Some((t.id(), *sz));
                     }
                 }
-                raster::text_picture(s, bucket, max_w)
+                let mut st = s.clone();
+                st.render_word = word;
+                raster::text_picture(&st, bucket, max_w)
             }
             Content::Sticker { shape, color } => {
                 feed(&[*shape as u8]);

@@ -249,7 +249,7 @@ impl EffectKind {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Hash, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct TextStyle {
     pub text: String,
     /// Font size; 15 is the default size (px = size * canvas_height / 270).
@@ -266,11 +266,87 @@ pub struct TextStyle {
     /// Dark box behind the text, for readable captions.
     #[serde(default)]
     pub background: bool,
+    /// Word by word: a coloured box moves under the word that is being said.
+    #[serde(default)]
+    pub highlight: bool,
+    #[serde(default = "default_highlight_color")]
+    pub highlight_color: [u8; 4],
+    /// Show the text in CAPITALS.
+    #[serde(default)]
+    pub uppercase: bool,
+    /// When each word is said (from speech recognition), relative to the start of the clip.
+    #[serde(default)]
+    pub words: Vec<WordTime>,
+    /// Which word to draw highlighted (set while drawing; never saved).
+    #[serde(skip)]
+    pub render_word: Option<usize>,
+}
+
+/// One spoken word of a caption, with its time in milliseconds from the start of the clip.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Debug)]
+pub struct WordTime {
+    pub text: String,
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+pub fn default_highlight_color() -> [u8; 4] {
+    [229, 57, 79, 255]
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { text: "Default text".into(), size: 15, color: [255, 255, 255, 255], bold: false, outline: false, font: String::new(), caption: false, background: false }
+        TextStyle {
+            text: "Default text".into(),
+            size: 15,
+            color: [255, 255, 255, 255],
+            bold: false,
+            outline: false,
+            font: String::new(),
+            caption: false,
+            background: false,
+            highlight: false,
+            highlight_color: default_highlight_color(),
+            uppercase: false,
+            words: Vec::new(),
+            render_word: None,
+        }
+    }
+}
+
+impl TextStyle {
+    /// Start and end (seconds from the start of the clip) of each word shown. Uses the times
+    /// from speech recognition when they match the text; if the text was rewritten, the words
+    /// are spread over the clip in proportion to their length.
+    pub fn word_times(&self, dur: f64) -> Vec<(f64, f64)> {
+        let shown: Vec<&str> = self.text.split_whitespace().collect();
+        if shown.is_empty() {
+            return vec![];
+        }
+        let same = self.words.len() == shown.len() && self.words.iter().zip(&shown).all(|(w, s)| w.text.trim().to_lowercase() == s.to_lowercase());
+        if same {
+            return self.words.iter().map(|w| (w.start_ms as f64 / 1000.0, (w.end_ms as f64 / 1000.0).min(dur.max(0.0)))).collect();
+        }
+        let total: usize = shown.iter().map(|s| s.chars().count().max(1)).sum();
+        let mut t = 0.0;
+        shown
+            .iter()
+            .map(|s| {
+                let d = dur * s.chars().count().max(1) as f64 / total as f64;
+                let r = (t, t + d);
+                t += d;
+                r
+            })
+            .collect()
+    }
+
+    /// The word being said at `t` seconds into the clip (the first one before it starts).
+    pub fn active_word(&self, t: f64, dur: f64) -> Option<usize> {
+        let times = self.word_times(dur);
+        if times.is_empty() {
+            return None;
+        }
+        Some(times.iter().rposition(|(a, _)| *a <= t).unwrap_or(0))
     }
 }
 

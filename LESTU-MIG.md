@@ -21,7 +21,7 @@
 
 ## Safnið – eins og Explorer / Finder
 * Efst í safninu eru **til baka**, **áfram** og **upp um möppu** (líka Alt+← / Alt+→ / Alt+↑;
-  á Mac Cmd+[ / Cmd+] / Cmd+↑) og **slóðareitur**.
+  á Mac Cmd+[ / Cmd+] / Cmd+↑, og hliðarhnappar músarinnar) og **slóðareitur**.
 * **Líma slóð:** afritaðu slóð úr Explorer (t.d. *Afrita sem slóð* / *Copy as path*) eða Finder
   (*Option+Cmd+C*), límdu hana í slóðareitinn og ýttu á Enter. Það má líka ýta á Ctrl+V hvar sem
   er í ReelNotes (utan textareita), eða draga möppu eða myndband inn í gluggann. Ef slóðin vísar á
@@ -37,9 +37,12 @@
 * **Stjarnan** festir möppuna í flýtileiðir (eins og hliðarstikan í Finder).
 * Möppur birtast fyrst, með fjölda myndbanda og opinna athugasemda; svo myndböndin, sem birtast
   eins og áður. Hægrismelltu til að *Afrita slóð* eða *Sýna í Explorer / Finder*.
-* **Draga út:** gríptu myndband í safninu og dragðu það yfir í Explorer/Finder, tölvupóst,
+* **Draga út:** gríptu myndband í safninu og dragðu það út fyrir gluggann yfir í Explorer/Finder, tölvupóst,
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
 * Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
+* **Færa myndband:** dragðu það úr listanum og slepptu á möppu (í listanum eða möpputrénu) –
+  mappan lýsist upp. Skráin færist (er ekki afrituð) og athugasemdir og teikningar fylgja
+  með. Ef hún er í notkun í öðru forriti eða skrá með sama nafni er þegar þar er ekkert fært.
 * **Ný mappa:** hægrismelltu á autt svæði í listanum (eða á möppu, í möpputrénu eða á
   myndband) → *Ný mappa…*, skrifaðu nafnið og ýttu á Enter.
 * **Úr Explorer:** þegar ReelNotes hefur verið opnað einu sinni bætast tveir valkostir við
@@ -73,6 +76,16 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    fram á tölvunni sjálfri (whisper.cpp); í fyrsta skipti er sótt forrit (9 MB) og líkan
    (150 MB / 490 MB / 1,5 GB) í `%APPDATA%\Rynir\whisper`. *Best* skilur íslensku langbest.
    Á Mac þarf fyrst `brew install whisper-cpp`.
+   **Íslenska:** veldu *Icelandic – best (1.1 GB)* í *Accuracy* (velst sjálfkrafa þegar
+   tungumálið er íslenska). Það er Whisper-líkan sem Language and Voice Lab við HR þjálfaði á
+   um 1.000 klst. af íslensku tali (CC BY 4.0) og gerir langtum færri villur en hin.
+   **Tímasetning:** raddgreining (lítil skrá, 0,9 MB) finnur hvar talað er, hver talbútur er
+   greindur sér og orðunum dreift á talið sjálft – svo textinn kemur með talinu en ekki á
+   undan því.
+   **Útlit (Look):** *Lines* = heilar línur. *Word by word (highlight)* = fá orð í einu (veldu
+   hve mörg) með HÁSTÖFUM, og **litaður kassi færist undir orðið sem er sagt** – eins og í
+   Reels/TikTok. Lit kassans má velja undir *Style of all captions → Highlight*, og þar má
+   kveikja/slökkva á kassanum og hástöfunum. Kassinn fylgir talinu líka í útfluttu myndbandi.
    Allur textinn er breytanlegur: í listanum má endurskrifa hverja línu eða eyða henni, og
    undir *Style of all captions* breytirðu leturgerð, stærð, lit, feitletrun, útlínu, dökkum
    bakgrunni og hæð allra lína í einu. Smelltu á eina línu á tímalínunni til að breyta bara henni.

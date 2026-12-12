@@ -201,6 +201,8 @@ enum LibAction {
     Delete(PathBuf),
     /// Búa til nýja möppu inni í þessari möppu.
     NewFolder(PathBuf),
+    /// Færa myndband (dregið) í möppu.
+    MoveInto(PathBuf, PathBuf),
     Copy(String),
     TogglePin(String),
     GoInput,
@@ -575,6 +577,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             LibAction::Reveal(p) if crate::drives::is_computer(&p) => {}
             LibAction::Reveal(p) => crate::media::reveal_in_system(&p),
             LibAction::Delete(p) => app.delete_confirm = Some(p),
+            LibAction::MoveInto(file, dir) => app.move_video(ctx, &file, &dir),
             LibAction::NewFolder(p) => {
                 app.new_folder_in = Some(p);
                 app.new_folder_name = t("Ný mappa", "New folder").to_string();
@@ -613,6 +616,39 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             LibAction::CompressDialog(p) => app.open_compress_dialog(&p, ctx),
         }
     }
+}
+
+/// Mappa sem tekur við myndbandi sem er dregið á hana: lýsist upp og færir það við slepping.
+fn drop_target(ui: &egui::Ui, resp: &egui::Response, rect: Rect, dir: &Path, acts: &mut Vec<LibAction>) {
+    if crate::drives::is_computer(dir) {
+        return;
+    }
+    let Some(p) = resp.dnd_hover_payload::<crate::edit::LibDrag>() else { return };
+    // ekki í möppuna sem það er þegar í
+    if p.0.parent() == Some(dir) {
+        return;
+    }
+    ui.painter().rect_stroke(rect.shrink(1.0), CornerRadius::same(6), Line::new(2.0_f32, ACCENT), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(rect, CornerRadius::same(6), ACCENT.linear_multiply(0.18));
+    if let Some(p) = resp.dnd_release_payload::<crate::edit::LibDrag>() {
+        acts.push(LibAction::MoveInto(p.0.clone(), dir.to_path_buf()));
+    }
+}
+
+/// Merki við músina á meðan myndband er dregið („færa í …“ þegar yfir möppu).
+pub fn drag_ghost(ctx: &egui::Context) {
+    let Some(p) = egui::DragAndDrop::payload::<crate::edit::LibDrag>(ctx) else { return };
+    let Some(pos) = ctx.pointer_latest_pos() else { return };
+    let name = p.0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    egui::Area::new(egui::Id::new("lib_drag_ghost"))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(pos + Vec2::new(14.0, 10.0))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new(format!("🎞 {name}")).small());
+            });
+        });
 }
 
 /// Ein mappa í listanum: tákn, nafn og (þegar leitinni í bakgrunni er lokið)
@@ -673,6 +709,8 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
         painter.line_segment([c + Vec2::new(-3.0, -5.0), c + Vec2::new(2.0, 0.0)], l);
         painter.line_segment([c + Vec2::new(2.0, 0.0), c + Vec2::new(-3.0, 5.0)], l);
     }
+    // Myndband dregið hingað: færa það í þessa möppu.
+    drop_target(ui, &resp, rect, &f.path, acts);
     let resp = resp.on_hover_text(f.path.display().to_string());
     if resp.clicked() {
         acts.push(LibAction::Navigate(f.path.clone()));
@@ -834,14 +872,10 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
     } else {
         hover
     };
-    // Draga myndbandið út í annað forrit (Finder, Explorer, Premiere, póst, Slack…).
-    // Í klippiflipanum lendir dregið myndband á tímalínunni (út fyrir glugga = annað forrit).
+    // Draga myndbandið: á möppu í safninu = færa það þangað; á tímalínuna í klippiflipanum;
+    // út fyrir gluggann = afhent stýrikerfinu (Explorer, Finder, póstur, Premiere…).
     if resp.drag_started() {
-        if app.main_tab == MainTab::Edit {
-            egui::DragAndDrop::set_payload(ui.ctx(), crate::edit::LibDrag(item.path.clone()));
-        } else {
-            app.pending_drag = Some(item.path.clone());
-        }
+        egui::DragAndDrop::set_payload(ui.ctx(), crate::edit::LibDrag(item.path.clone()));
     }
     let resp = resp.on_hover_text(hover);
 
@@ -1083,6 +1117,7 @@ fn tree_ui(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, acts: &mu
                                 if here { Color32::WHITE } else { Color32::from_gray(205) },
                             );
                         }
+                        drop_target(ui, &resp, rect, &r.path, acts);
                         let resp = resp.on_hover_text(r.path.display().to_string());
                         if resp.double_clicked() {
                             toggle = Some(r.path.clone());

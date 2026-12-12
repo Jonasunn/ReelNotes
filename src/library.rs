@@ -292,6 +292,43 @@ mod path_tests {
     use super::*;
 
     #[test]
+    fn moves_never_leave_a_copy() {
+        let dir = std::env::temp_dir().join(format!("rn-move-test-{}", std::process::id()));
+        let into = dir.join("compressed");
+        std::fs::create_dir_all(&into).unwrap();
+        let src = dir.join("teaser_cut1_thjappa.mp4");
+        std::fs::write(&src, b"video").unwrap();
+        let notes = crate::review::review_file_for(&src);
+        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        std::fs::write(&notes, b"{}").unwrap();
+        let dst = into.join("teaser_cut1_thjappa.mp4");
+        move_video_file(&src, &dst).unwrap();
+        assert!(dst.is_file() && !src.exists(), "the video must be moved, not copied");
+        assert!(crate::review::review_file_for(&dst).is_file() && !notes.exists(), "notes go with it");
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Í notkun í smástund (eins og spilarinn að loka): fært þegar hún losnar.
+            let back = dir.join("teaser_cut1_thjappa.mp4");
+            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&dst).unwrap();
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                drop(lock);
+            });
+            move_file(&dst, &back).unwrap();
+            t.join().unwrap();
+            assert!(back.is_file() && !dst.exists());
+            // Í notkun allan tímann: ekkert fært og ekkert afrit skilið eftir.
+            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&back).unwrap();
+            assert!(move_file(&back, &dst).is_err());
+            assert!(back.is_file() && !dst.exists(), "no copy may be left behind");
+            drop(lock);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn cleans_pasted_paths() {
         let s = clean_pasted("  \"Y:\\Verk\\Klippur\\\"  ");
         assert!(s.ends_with("Klippur"), "{s}");
@@ -317,6 +354,64 @@ mod path_tests {
         let got = resolve_path("Q:\\Vinna\\Verkefni", Some(&root)).unwrap();
         assert_eq!(got, root.join("Verkefni"));
     }
+}
+
+/// Er villan „ekki sama drif“ (þá þarf að afrita í stað þess að endurnefna)?
+fn crosses_devices(e: &std::io::Error) -> bool {
+    // Windows: ERROR_NOT_SAME_DEVICE (17); Mac/Linux: EXDEV (18)
+    matches!(e.raw_os_error(), Some(17) if cfg!(windows)) || matches!(e.raw_os_error(), Some(18) if !cfg!(windows))
+}
+
+/// Færir skrá: endurnefnt á sama drifi (reynt aftur í allt að 4 sekúndur ef hún er í notkun),
+/// afritað og frumritinu eytt á milli drifa. Skráin er aldrei skilin eftir á tveimur stöðum.
+pub fn move_file(src: &Path, dst: &Path) -> Result<(), String> {
+    if dst.exists() {
+        return Err(crate::i18n::t("skrá með sama nafni er þegar þar", "a file with the same name is already there").into());
+    }
+    let mut last = None;
+    for _ in 0..20 {
+        match std::fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(e) if crosses_devices(&e) => {
+                std::fs::copy(src, dst).map_err(|e| e.to_string())?;
+                let same = std::fs::metadata(src).map(|m| m.len()).ok() == std::fs::metadata(dst).map(|m| m.len()).ok();
+                if same && std::fs::remove_file(src).is_ok() {
+                    return Ok(());
+                }
+                // frumritið stendur: afritið tekið burt aftur
+                let _ = std::fs::remove_file(dst);
+                return Err(crate::i18n::t("frumritið er í notkun og var ekki fært", "the original is in use and was not moved").into());
+            }
+            Err(e) => {
+                // t.d. „skráin er í notkun“: bíða aðeins og reyna aftur
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    }
+    Err(match last {
+        Some(e) if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32) => {
+            crate::i18n::t("skráin er opin í öðru forriti – lokaðu henni og reyndu aftur", "the file is open in another program – close it and try again").into()
+        }
+        Some(e) => e.to_string(),
+        None => "?".into(),
+    })
+}
+
+/// Færir myndband og athugasemdir þess (`_ReelNotes/<nafn>.json`) í aðra möppu.
+pub fn move_video_file(src: &Path, dst: &Path) -> Result<(), String> {
+    move_file(src, dst)?;
+    let notes_src = crate::review::review_file_for(src);
+    if notes_src.is_file() {
+        let notes_dst = crate::review::review_file_for(dst);
+        if let Some(d) = notes_dst.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if !notes_dst.exists() {
+            let _ = move_file(&notes_src, &notes_dst);
+        }
+    }
+    Ok(())
 }
 
 /// Undirmöppur einnar möppu (fyrir möpputréð), í sömu röð og í Explorer.

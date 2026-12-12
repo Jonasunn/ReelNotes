@@ -9,6 +9,10 @@ use std::path::PathBuf;
 fn main() {
     // Útgáfunúmerið úr GitHub-útgáfunni (APP_VERSION) fer inn í forritið („Leita að uppfærslum“).
     println!("cargo:rerun-if-env-changed=APP_VERSION");
+    // Keyra þessa skriftu í hvert sinn sem kóðinn breytist (annars keyrir cargo hana bara þegar
+    // APP_VERSION breytist, og þá virkar ekki að færa læsta forritsskrá til hliðar hér að neðan).
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }

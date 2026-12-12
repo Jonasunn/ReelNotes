@@ -249,12 +249,35 @@ pub fn text_picture(style: &TextStyle, canvas_h: f32, max_w: f32) -> Rgba {
         w
     };
     let text_room = (max_w - pad as f32 * 2.0).max(px * 2.0);
-    let owned: Vec<String> = if style.text.trim().is_empty() { vec![" ".into()] } else { wrap_lines(&style.text, text_room, measure) };
+    let text = if style.uppercase { style.text.to_uppercase() } else { style.text.clone() };
+    let owned: Vec<String> = if text.trim().is_empty() { vec![" ".into()] } else { wrap_lines(&text, text_room, measure) };
     let lines: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
     let widths: Vec<f32> = lines.iter().map(|l| measure(l)).collect();
     let maxw = widths.iter().cloned().fold(1.0, f32::max);
     let w = maxw.ceil() as usize + pad * 2;
     let h = (line_h * lines.len() as f32).ceil() as usize + pad * 2;
+    // Orð fyrir orð: kassinn undir orðinu sem er sagt (x0, y0, x1, y1).
+    let mut hl_box: Option<(f32, f32, f32, f32)> = None;
+    if let (true, Some(target)) = (style.highlight, style.render_word) {
+        let mut n = 0usize;
+        'lines: for (li, l) in lines.iter().enumerate() {
+            let left = pad as f32 + (maxw - widths[li]) / 2.0;
+            let top = pad as f32 + li as f32 * line_h;
+            let mut from = 0usize;
+            for word in l.split_whitespace() {
+                let at = l[from..].find(word).map(|i| i + from).unwrap_or(from);
+                from = at + word.len();
+                if n == target {
+                    let x0 = left + measure(&l[..at]);
+                    let x1 = x0 + measure(word);
+                    let padx = px * 0.12;
+                    hl_box = Some((x0 - padx, top + line_h * 0.04, x1 + padx, top + line_h * 0.96));
+                    break 'lines;
+                }
+                n += 1;
+            }
+        }
+    }
     let mut cov = vec![0f32; w * h];
     for (li, l) in lines.iter().enumerate() {
         let mut x = pad as f32 + (maxw - widths[li]) / 2.0;
@@ -309,6 +332,31 @@ pub fn text_picture(style: &TextStyle, canvas_h: f32, max_w: f32) -> Rgba {
                     }
                 }
                 out[3] = total;
+            }
+            if let Some((x0, y0, x1, y1)) = hl_box {
+                // rúnnaður kassi undir orðinu, með ljósari brún (eins og í Reels/TikTok)
+                let r = (y1 - y0) * 0.22;
+                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let qx = (cx - (x0 + x1) / 2.0).abs() - ((x1 - x0) / 2.0 - r);
+                let qy = (cy - (y0 + y1) / 2.0).abs() - ((y1 - y0) / 2.0 - r);
+                let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r;
+                let ha = (0.5 - outside).clamp(0.0, 1.0);
+                if ha > 0.0 {
+                    let edge = (px * 0.05).max(1.0);
+                    let rim = (outside + edge).clamp(0.0, 1.0); // 1 á brúninni, 0 inni í kassanum
+                    let hc = style.highlight_color;
+                    let mut hcol = [hc[0] as f32, hc[1] as f32, hc[2] as f32];
+                    for v in hcol.iter_mut() {
+                        *v += (255.0 - *v) * 0.55 * rim;
+                    }
+                    let ta = out[3] / 255.0;
+                    let ba = ha * (hc[3] as f32 / 255.0) * (1.0 - ta);
+                    let a = ta + ba;
+                    for k in 0..3 {
+                        out[k] = if a > 0.0 { (out[k] * ta + hcol[k] * ba) / a } else { 0.0 };
+                    }
+                    out[3] = a * 255.0;
+                }
             }
             if style.background {
                 // text over a 60% black box

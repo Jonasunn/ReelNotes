@@ -46,8 +46,57 @@ fn even(v: f32) -> u32 {
     ((v.round().max(2.0) as u32) + 1) & !1
 }
 
+/// Orð fyrir orð: hver texti með litaðan kassa undir orðinu er skipt í einn bút á hvert orð
+/// (sama texti, kassinn undir því orði), svo kassinn færist með talinu í útfluttu myndbandi.
+pub fn expand_word_highlights(p: &Project) -> Project {
+    let mut p = p.clone();
+    let mut next_id = 1u64 << 40;
+    for track in p.tracks.iter_mut() {
+        let mut out: Vec<Clip> = Vec::with_capacity(track.clips.len());
+        for c in track.clips.drain(..) {
+            let Content::Text(style) = &c.content else {
+                out.push(c);
+                continue;
+            };
+            if !style.highlight {
+                out.push(c);
+                continue;
+            }
+            let times = style.word_times(c.dur);
+            if times.is_empty() {
+                out.push(c);
+                continue;
+            }
+            let n = times.len();
+            for i in 0..n {
+                let a = if i == 0 { 0.0 } else { times[i].0.clamp(0.0, c.dur) };
+                let b = if i + 1 == n { c.dur } else { times[i + 1].0.clamp(0.0, c.dur) };
+                if b - a < 0.02 {
+                    continue;
+                }
+                let mut part = c.clone();
+                next_id += 1;
+                part.id = next_id;
+                part.start = c.start + a;
+                part.dur = b - a;
+                part.transition_in = if i == 0 { c.transition_in } else { None };
+                part.fade_in = if i == 0 { c.fade_in } else { 0.0 };
+                part.fade_out = if i + 1 == n { c.fade_out } else { 0.0 };
+                if let Content::Text(st) = &mut part.content {
+                    st.render_word = Some(i);
+                }
+                out.push(part);
+            }
+        }
+        track.clips = out;
+    }
+    p
+}
+
 pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, String> {
     let ff = tool("ffmpeg").ok_or("FFmpeg wasn't found on this computer, so the video can't be written.")?;
+    let expanded = expand_word_highlights(p);
+    let p = &expanded;
     let total = p.duration();
     if total <= 0.0 {
         return Err("The timeline is empty.".into());

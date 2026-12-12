@@ -13,11 +13,126 @@ const WHISPER_ZIP_URL: &str = "https://github.com/ggml-org/whisper.cpp/releases/
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
 /// (label, file, size in bytes) for each quality.
-pub const MODELS: [(&str, &str, u64); 3] = [
+pub const MODELS: [(&str, &str, u64); 4] = [
     ("Fast (150 MB)", "ggml-base.bin", 147_951_465),
     ("Good (490 MB)", "ggml-small.bin", 487_601_967),
     ("Best (1.5 GB)", "ggml-medium.bin", 1_533_763_059),
+    ("Icelandic – best (1.1 GB)", "ggml-is-large-q5_0.bin", 1_080_732_108),
 ];
+
+/// The Icelandic model: Whisper large trained further on ~1,000 hours of Icelandic speech by
+/// Language and Voice Lab, Reykjavík University (CC BY 4.0), converted for whisper.cpp
+/// (q5_0). Two identical public copies; the checksum is checked after download.
+pub const ICELANDIC: usize = 3;
+pub const ICELANDIC_URLS: [&str; 2] = [
+    "https://huggingface.co/FredrikKarlssonSpeech/whisper-large-icelandic-62640-steps-967h-ggml/resolve/main/ggml-model-q5_0.bin",
+    "https://huggingface.co/skaldrim/whisper-large-icelandic-ggml/resolve/main/ggml-is-whisper-large-v1-icelandic-q5_0.bin",
+];
+pub const ICELANDIC_SHA256: &str = "733452d416641e1bb18320325958a10129aeec177f1885e933ffe01bb1de0d55";
+pub const ICELANDIC_CREDIT: &str = "Icelandic model: Language and Voice Lab, Reykjavík University (whisper-large-icelandic, CC BY 4.0)";
+
+/// Voice detection (Silero VAD for whisper.cpp): finds where speech is, so caption times follow
+/// the speech instead of the speech model's own times (the Icelandic model gives no reliable
+/// times inside a 30-second window).
+pub const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
+pub const VAD_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
+pub const VAD_SHA256: &str = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
+pub const VAD_SIZE: u64 = 885_098;
+/// Neighbouring speech pieces are recognised together up to this length (seconds).
+pub const CHUNK_MAX_S: f64 = 15.0;
+
+pub fn find_vad(data_dir: &Path) -> Option<PathBuf> {
+    let p = data_dir.join("whisper").join(VAD_FILE);
+    std::fs::metadata(&p).map(|m| m.len() == VAD_SIZE).unwrap_or(false).then_some(p)
+}
+
+/// The speech-finding tool that comes with whisper.cpp, next to `whisper-cli`.
+pub fn find_vad_tool(whisper: &Path) -> Option<PathBuf> {
+    let p = whisper.parent()?.join(exe("whisper-vad-speech-segments"));
+    p.is_file().then_some(p)
+}
+
+/// Speech pieces (seconds) from the tool's output ("Speech segment 0: start = 96.00, end = 717.00",
+/// in hundredths of a second).
+pub fn parse_vad_output(out: &str) -> Vec<(f64, f64)> {
+    let mut v = vec![];
+    for line in out.lines() {
+        let (Some(a), Some(b)) = (line.find("start = "), line.find("end = ")) else { continue };
+        let num = |s: &str| s.trim().trim_end_matches(',').split(|c: char| c == ',' || c.is_whitespace()).next().and_then(|x| x.parse::<f64>().ok());
+        if let (Some(s), Some(e)) = (num(&line[a + 8..]), num(&line[b + 6..])) {
+            if e > s {
+                v.push((s / 100.0, e / 100.0));
+            }
+        }
+    }
+    v
+}
+
+/// Neighbouring speech pieces grouped into chunks no longer than `max_s` seconds.
+pub fn chunk_pieces(pieces: &[(f64, f64)], max_s: f64) -> Vec<Vec<(f64, f64)>> {
+    let mut out: Vec<Vec<(f64, f64)>> = vec![];
+    for p in pieces {
+        match out.last_mut() {
+            Some(ch) if p.1 - ch[0].0 <= max_s => ch.push(*p),
+            _ => out.push(vec![*p]),
+        }
+    }
+    out
+}
+
+/// Spread `words` over the speech pieces of a chunk in proportion to their length (pauses
+/// between the pieces get no words). Times are in the same seconds as the pieces.
+pub fn spread_words(words: &[String], pieces: &[(f64, f64)]) -> Vec<(f64, f64, String)> {
+    let talk: f64 = pieces.iter().map(|(a, b)| b - a).sum();
+    let total: usize = words.iter().map(|w| w.chars().count() + 1).sum::<usize>().max(1);
+    // (tími, í hvaða bút) fyrir stað í samanlögðu talinu
+    let at = |mut x: f64| -> (f64, usize) {
+        for (i, (a, b)) in pieces.iter().enumerate() {
+            if x <= b - a + 1e-9 {
+                return (a + x.min(b - a), i);
+            }
+            x -= b - a;
+        }
+        (pieces.last().map(|p| p.1).unwrap_or(0.0), pieces.len().saturating_sub(1))
+    };
+    let mut pos = 0.0;
+    words
+        .iter()
+        .map(|w| {
+            let d = talk * (w.chars().count() + 1) as f64 / total as f64;
+            let ((mut s, si), (mut e, ei)) = (at(pos), at(pos + d));
+            // orð sem lendir á mörkum tveggja búta fer allt í bútinn þar sem meira af því er
+            if si != ei {
+                let in_first = pieces[si].1 - s;
+                let in_last = e - pieces[ei].0;
+                if in_first >= in_last {
+                    e = pieces[si].1;
+                } else {
+                    s = pieces[ei].0;
+                }
+            }
+            pos += d;
+            (s, e, w.clone())
+        })
+        .collect()
+}
+
+/// SHA-256 of a file, as lowercase hex.
+pub fn sha256_file(p: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
 
 /// (label, whisper language code).
 pub const LANGUAGES: [(&str, &str); 3] = [("Detect automatically", "auto"), ("Icelandic", "is"), ("English", "en")];
@@ -59,6 +174,46 @@ pub struct Caption {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    /// Each word with its timeline time (start, end, word).
+    pub words: Vec<(f64, f64, String)>,
+}
+
+/// How captions look: whole lines, or a few words at a time with a box under the spoken word.
+pub const LOOKS: [&str; 2] = ["Lines", "Word by word (highlight)"];
+
+/// Group single words (with times) into captions: a new caption starts after a full stop,
+/// after a pause, when the line would be longer than `max_chars`, or after `max_words` words
+/// (0 = no word limit).
+pub fn group_words(words: &[(f64, f64, String)], max_chars: usize, max_words: usize) -> Vec<Caption> {
+    let mut out: Vec<Caption> = vec![];
+    let mut cur: Vec<(f64, f64, String)> = vec![];
+    let flush = |cur: &mut Vec<(f64, f64, String)>, out: &mut Vec<Caption>| {
+        if cur.is_empty() {
+            return;
+        }
+        let text = cur.iter().map(|w| w.2.as_str()).collect::<Vec<_>>().join(" ");
+        out.push(Caption { start: cur[0].0, end: cur[cur.len() - 1].1, text, words: std::mem::take(cur) });
+    };
+    for w in words {
+        let word = w.2.trim();
+        if word.is_empty() {
+            continue;
+        }
+        if let Some(last) = cur.last() {
+            let chars: usize = cur.iter().map(|x| x.2.chars().count() + 1).sum::<usize>() + word.chars().count();
+            let pause = w.0 - last.1 > 0.8;
+            let full = (max_words > 0 && cur.len() >= max_words) || chars > max_chars;
+            if pause || full {
+                flush(&mut cur, &mut out);
+            }
+        }
+        cur.push((w.0, w.1, word.to_string()));
+        if word.ends_with(['.', '?', '!']) {
+            flush(&mut cur, &mut out);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
 }
 
 /// A piece of sound to listen to, and where it sits on the timeline.
@@ -75,6 +230,10 @@ pub struct Job {
 pub struct CaptionUi {
     pub language: usize,
     pub quality: usize,
+    /// 0 = lines, 1 = word by word with a highlight box (see `LOOKS`).
+    pub look: usize,
+    /// Words per caption in word-by-word look.
+    pub words_per_caption: usize,
     pub running: Option<Receiver<CapMsg>>,
     pub status: String,
     pub progress: f32,
@@ -83,7 +242,7 @@ pub struct CaptionUi {
 
 impl Default for CaptionUi {
     fn default() -> Self {
-        CaptionUi { language: 0, quality: 1, running: None, status: String::new(), progress: 0.0, error: None }
+        CaptionUi { language: 0, quality: 1, look: 0, words_per_caption: 3, running: None, status: String::new(), progress: 0.0, error: None }
     }
 }
 
@@ -193,9 +352,36 @@ fn fetch(data_dir: &Path, quality: usize, tx: &Sender<CapMsg>) -> Result<(), Str
             return Err("Couldn't unpack the speech recognition program.".into());
         }
     }
+    // raddgreining (lítil skrá) svo textinn fylgi talinu
+    if find_vad(data_dir).is_none() {
+        let to = data_dir.join("whisper").join(VAD_FILE);
+        if download(VAD_URL, &to, VAD_SIZE, "voice detection", tx).is_ok() && sha256_file(&to).ok().as_deref() != Some(VAD_SHA256) {
+            let _ = std::fs::remove_file(&to);
+        }
+    }
     if find_model(data_dir, quality).is_none() {
         let (label, file, size) = MODELS[quality];
-        download(&format!("{MODEL_URL}{file}"), &data_dir.join("whisper").join(file), size, &format!("the speech model \"{label}\""), tx)?;
+        let to = data_dir.join("whisper").join(file);
+        let what = format!("the speech model \"{label}\"");
+        if quality == ICELANDIC {
+            // tvö eins afrit: reyna það seinna ef það fyrra svarar ekki; gátsumma staðfest
+            let mut last = String::new();
+            for url in ICELANDIC_URLS {
+                match download(url, &to, size, &what, tx) {
+                    Ok(()) => {
+                        let _ = tx.send(CapMsg::Status("Checking the download…".into()));
+                        if sha256_file(&to)? == ICELANDIC_SHA256 {
+                            return Ok(());
+                        }
+                        let _ = std::fs::remove_file(&to);
+                        last = "The downloaded Icelandic model was damaged (wrong checksum).".into();
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            return Err(last);
+        }
+        download(&format!("{MODEL_URL}{file}"), &to, size, &what, tx)?;
     }
     Ok(())
 }
@@ -233,13 +419,22 @@ pub fn parse_whisper_json(bytes: &[u8], job: &Job) -> Result<Vec<Caption>, Strin
         if b - a < 0.05 {
             continue;
         }
-        v.push(Caption { start: a, end: b, text });
+        v.push(Caption { start: a, end: b, text: text.clone(), words: vec![(a, b, text)] });
     }
     Ok(v)
 }
 
-fn transcribe(job: &Job, whisper: &Path, model: &Path, lang: &str, max_chars: u32, work: &Path, n: usize) -> Result<Vec<Caption>, String> {
+/// Listen to one piece of sound. Whisper is asked for one word per segment (`-ml 1 -sow`), so
+/// every word has its own time; the words are grouped into captions afterwards.
+fn transcribe(job: &Job, whisper: &Path, model: &Path, lang: &str, vad: Option<&Path>, work: &Path, n: usize) -> Result<Vec<Caption>, String> {
     let ffmpeg = media::tool("ffmpeg").ok_or("ffmpeg wasn't found")?;
+    let caps = transcribe_inner(job, whisper, model, lang, vad, work, n, &ffmpeg);
+    caps
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transcribe_inner(job: &Job, whisper: &Path, model: &Path, lang: &str, vad: Option<&Path>, work: &Path, n: usize, ffmpeg: &Path) -> Result<Vec<Caption>, String> {
+    let ffmpeg = ffmpeg.to_path_buf();
     let wav = work.join(format!("part{n}.wav"));
     let st = media::command(&ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-y", "-ss"])
@@ -255,14 +450,22 @@ fn transcribe(job: &Job, whisper: &Path, model: &Path, lang: &str, max_chars: u3
     if !st.success() || !wav.is_file() {
         return Ok(vec![]); // no sound in this part
     }
-    let base = work.join(format!("part{n}"));
     let threads = std::thread::available_parallelism().map(|n| n.get().clamp(1, 8)).unwrap_or(4);
+    // Með raddgreiningu: talbútarnir fundnir, hver hluti greindur sér og orðunum dreift á
+    // talið sjálft – þá fylgir textinn talinu. Annars gamla aðferðin (tímar frá líkaninu).
+    if let (Some(vad), Some(tool)) = (vad, find_vad_tool(whisper)) {
+        if let Some(r) = transcribe_by_speech(job, whisper, model, lang, vad, &tool, work, n, &wav, &ffmpeg, threads) {
+            let _ = std::fs::remove_file(&wav);
+            return r;
+        }
+    }
+    let base = work.join(format!("part{n}"));
     let out = media::command(whisper)
         .arg("-m")
         .arg(model)
         .arg("-f")
         .arg(&wav)
-        .args(["-l", lang, "-ml", &max_chars.to_string(), "-sow", "-oj", "-np", "-t", &threads.to_string(), "-of"])
+        .args(["-l", lang, "-ml", "1", "-sow", "-oj", "-np", "-t", &threads.to_string(), "-of"])
         .arg(&base)
         .output()
         .map_err(|e| format!("Couldn't start speech recognition: {e}"))?;
@@ -273,15 +476,92 @@ fn transcribe(job: &Job, whisper: &Path, model: &Path, lang: &str, max_chars: u3
     parse_whisper_json(&bytes, job)
 }
 
+/// Voice detection finds the speech pieces; neighbouring pieces (up to `CHUNK_MAX_S`) are cut
+/// out and all recognised in one run of whisper-cli; each chunk's words are spread over its
+/// speech. Returns `None` if voice detection didn't work (then the old way is used).
+#[allow(clippy::too_many_arguments)]
+fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad: &Path, tool: &Path, work: &Path, n: usize, wav: &Path, ffmpeg: &Path, threads: usize) -> Option<Result<Vec<Caption>, String>> {
+    let out = media::command(tool)
+        .arg("-vm")
+        .arg(vad)
+        .args(["-np", "-vsd", "300", "-vp", "80", "-vmsd", "20", "-t", &threads.to_string(), "-f"])
+        .arg(wav)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let pieces = parse_vad_output(&text);
+    if !out.status.success() && pieces.is_empty() {
+        return None;
+    }
+    if pieces.is_empty() {
+        return Some(Ok(vec![])); // engin tal
+    }
+    let chunks = chunk_pieces(&pieces, CHUNK_MAX_S);
+    // klippa hvern hluta út (stutt nöfn: whisper-cli keyrir í vinnumöppunni)
+    let mut names = vec![];
+    for (k, ch) in chunks.iter().enumerate() {
+        let name = format!("p{n}_{k}.wav");
+        let ok = media::command(ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-ss"])
+            .arg(format!("{:.3}", ch[0].0))
+            .arg("-to")
+            .arg(format!("{:.3}", ch[ch.len() - 1].1))
+            .arg("-i")
+            .arg(wav)
+            .args(["-c:a", "pcm_s16le"])
+            .arg(work.join(&name))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return None;
+        }
+        names.push(name);
+    }
+    let mut cmd = media::command(whisper);
+    cmd.current_dir(work).arg("-m").arg(model).args(["-l", lang, "-oj", "-np", "-t", &threads.to_string()]);
+    for name in &names {
+        cmd.arg("-f").arg(name);
+    }
+    let res = cmd.output();
+    if let Err(e) = res {
+        return Some(Err(format!("Couldn't start speech recognition: {e}")));
+    }
+    let speed = if job.speed > 0.0 { job.speed } else { 1.0 };
+    let mut caps = vec![];
+    for (ch, name) in chunks.iter().zip(&names) {
+        let json = work.join(format!("{name}.json"));
+        let Ok(bytes) = std::fs::read(&json) else { continue };
+        let _ = std::fs::remove_file(&json);
+        let _ = std::fs::remove_file(work.join(name));
+        let Ok(out) = serde_json::from_str::<WOut>(&String::from_utf8_lossy(&bytes)) else { continue };
+        let words: Vec<String> = out
+            .transcription
+            .iter()
+            .flat_map(|s| s.text.split_whitespace().map(|w| w.to_string()).collect::<Vec<_>>())
+            .filter(|w| !(w.starts_with('[') || w.starts_with('(') && w.ends_with(')')))
+            .collect();
+        for (a, b, w) in spread_words(&words, ch) {
+            let (a, b) = (job.start + a / speed, (job.start + b / speed).min(job.start + job.dur));
+            if b > a {
+                caps.push(Caption { start: a, end: b, text: w.clone(), words: vec![(a, b, w)] });
+            }
+        }
+    }
+    Some(Ok(caps))
+}
+
 /// Fetch what's missing if needed, then listen to every job and send the captions back.
-pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize, max_chars: u32) -> Receiver<CapMsg> {
+pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize, max_chars: u32, max_words: usize) -> Receiver<CapMsg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let r = (|| -> Result<Vec<Caption>, String> {
             fetch(&data_dir, quality, &tx)?;
             let whisper = find_whisper(&data_dir).ok_or("The speech recognition program is missing")?;
             let model = find_model(&data_dir, quality).ok_or("The speech model is missing")?;
-            let lang = LANGUAGES[language.min(LANGUAGES.len() - 1)].1;
+            let vad = find_vad(&data_dir);
+            // íslenska líkanið kann bara íslensku
+            let lang = if quality == ICELANDIC { "is" } else { LANGUAGES[language.min(LANGUAGES.len() - 1)].1 };
             let work = std::env::temp_dir().join(format!("reelnotes-captions-{}", std::process::id()));
             std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
             let total: f64 = jobs.iter().map(|j| j.src_len).sum::<f64>().max(0.001);
@@ -290,11 +570,14 @@ pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize,
             for (i, j) in jobs.iter().enumerate() {
                 let _ = tx.send(CapMsg::Status(format!("Listening… ({} of {})", i + 1, jobs.len())));
                 let _ = tx.send(CapMsg::Progress((done / total) as f32));
-                all.extend(transcribe(j, &whisper, &model, lang, max_chars, &work, i)?);
+                all.extend(transcribe(j, &whisper, &model, lang, vad.as_deref(), &work, i)?);
                 done += j.src_len;
             }
             let _ = std::fs::remove_dir(&work);
             all.sort_by(|a, b| a.start.total_cmp(&b.start));
+            // orðin sett saman í myndatexta
+            let words: Vec<(f64, f64, String)> = all.iter().flat_map(|c| c.words.iter().cloned()).collect();
+            let mut all = group_words(&words, max_chars as usize, max_words);
             // captions never overlap each other on one track
             for i in 1..all.len() {
                 if all[i - 1].end > all[i].start {
@@ -315,6 +598,77 @@ pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_follow_the_speech_pieces() {
+        let out = "Detected 2 speech segments:\nSpeech segment 0: start = 96.00, end = 717.00\nSpeech segment 1: start = 813.00, end = 1241.00\n";
+        let p = parse_vad_output(out);
+        assert_eq!(p, vec![(0.96, 7.17), (8.13, 12.41)]);
+        let ch = chunk_pieces(&p, 15.0);
+        assert_eq!(ch.len(), 1);
+        assert_eq!(chunk_pieces(&p, 5.0).len(), 2);
+        // words spread over the speech only, never into the pause between the pieces
+        let words: Vec<String> = "eitt tvö þrjú fjögur fimm sex sjö átta".split(' ').map(String::from).collect();
+        let w = spread_words(&words, &ch[0]);
+        assert_eq!(w.len(), 8);
+        assert!((w[0].0 - 0.96).abs() < 1e-9 && (w[7].1 - 12.41).abs() < 1e-6);
+        for (a, b, _) in &w {
+            let mid = (a + b) / 2.0;
+            assert!(!(7.17 + 0.01..8.13 - 0.01).contains(&mid), "a word sits in the pause: {a}-{b}");
+        }
+    }
+
+    #[test]
+    fn words_are_grouped_into_short_captions() {
+        let w = |a: f64, b: f64, t: &str| (a, b, t.to_string());
+        let words = vec![
+            w(0.0, 0.3, "Russians"),
+            w(0.3, 0.6, "have"),
+            w(0.6, 1.1, "completely"),
+            w(1.1, 1.4, "lost"),
+            w(1.4, 1.8, "it."),
+            w(3.0, 3.3, "And"), // pause before
+            w(3.3, 3.6, "there's"),
+            w(3.6, 3.7, "a"),
+        ];
+        let c = group_words(&words, 40, 3);
+        let texts: Vec<&str> = c.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, vec!["Russians have completely", "lost it.", "And there's a"]);
+        assert_eq!(c[0].words.len(), 3);
+        assert!((c[2].start - 3.0).abs() < 1e-9 && (c[2].end - 3.7).abs() < 1e-9);
+        // lines look: no word limit, only length and sentences
+        let lines = group_words(&words, 40, 0);
+        assert_eq!(lines[0].text, "Russians have completely lost it.");
+        // the moving box: which word is said when
+        let style = crate::cutline::model::TextStyle {
+            text: "And there's a".into(),
+            highlight: true,
+            words: vec![
+                crate::cutline::model::WordTime { text: "And".into(), start_ms: 0, end_ms: 300 },
+                crate::cutline::model::WordTime { text: "there's".into(), start_ms: 300, end_ms: 600 },
+                crate::cutline::model::WordTime { text: "a".into(), start_ms: 600, end_ms: 700 },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(style.active_word(0.1, 0.7), Some(0));
+        assert_eq!(style.active_word(0.45, 0.7), Some(1));
+        assert_eq!(style.active_word(0.69, 0.7), Some(2));
+        // rewritten text: words spread over the clip
+        let edited = crate::cutline::model::TextStyle { text: "Og það er".into(), ..style.clone() };
+        assert_eq!(edited.word_times(0.9).len(), 3);
+        // export: one piece per word, each with its own highlighted word
+        let mut p = crate::cutline::model::Project::new("t");
+        let id = p.id();
+        p.tracks.push(crate::cutline::model::Track { id, kind: crate::cutline::model::TrackKind::Text, clips: vec![crate::cutline::model::Clip::new(7, 2.0, 0.7, crate::cutline::model::Content::Text(style))], muted: false, hidden: false });
+        let x = crate::cutline::export::expand_word_highlights(&p);
+        let parts: Vec<(f64, Option<usize>)> = x.tracks.last().unwrap().clips.iter().map(|c| match &c.content {
+            crate::cutline::model::Content::Text(s) => (c.start, s.render_word),
+            _ => (0.0, None),
+        }).collect();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[1].1, Some(1));
+        assert!((parts[1].0 - 2.3).abs() < 1e-9);
+    }
 
     #[test]
     fn text_wraps_inside_the_frame() {
