@@ -1,6 +1,5 @@
 //! Safnið: öll myndbönd í sameiginlegu möppunni (og undirmöppum), með stöðu hvers og eins.
 
-use crate::media::is_video;
 use crate::review::{summarize_video, video_key, ReviewState, Summary, REVIEW_DIR_NAME};
 use std::path::{Path, PathBuf};
 
@@ -54,7 +53,7 @@ fn walk(root: &Path, key_root: Option<&Path>, dir: &Path, depth: usize, me: &str
         let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
         if is_dir {
             walk(root, key_root, &p, depth + 1, me, out);
-        } else if is_video(&p) {
+        } else if crate::media::is_reviewable(&p) {
             let summary = summarize_video(&p, key_root, me);
             let folder = p
                 .parent()
@@ -138,7 +137,7 @@ pub fn list_dir(dir: PathBuf, root: Option<PathBuf>, me: String) -> Listing {
         let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false) || (e.file_type().map(|t| t.is_symlink()).unwrap_or(false) && p.is_dir());
         if is_dir {
             folders.push(FolderEntry { path: p, name });
-        } else if is_video(&p) {
+        } else if crate::media::is_reviewable(&p) {
             let summary = summarize_video(&p, root_ref, &me);
             let key = key_for(&p, root_ref);
             let size = e.metadata().map(|m| m.len()).unwrap_or(0);

@@ -674,7 +674,7 @@ impl RynirApp {
         let home = self.shared_root();
         match crate::library::resolve_path(text, home.as_deref()) {
             Some(p) if p.is_dir() => self.navigate(ctx, p, true),
-            Some(p) if crate::media::is_video(&p) => {
+            Some(p) if crate::media::is_reviewable(&p) => {
                 if let Some(parent) = p.parent() {
                     self.navigate(ctx, parent.to_path_buf(), true);
                 }
@@ -1462,6 +1462,25 @@ impl RynirApp {
     }
 
     /// Færir myndband (dregið í safninu) í aðra möppu, ásamt athugasemdum þess.
+    /// „Fjarlægja lýsigögn“: hreint afrit af myndinni í möppunni „Hreinsað“ við hlið hennar.
+    pub fn clean_metadata(&mut self, ctx: &egui::Context, src: &Path) {
+        let shown = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        match crate::metaclean::clean(src) {
+            Ok(out) => {
+                let folder = crate::metaclean::OUT_FOLDER;
+                self.toast(
+                    crate::tf!("Lýsigögn fjarlægð: hreint afrit í {folder}/{shown}", "Metadata removed: clean copy in {folder}/{shown}"),
+                    false,
+                    Some((out, None)),
+                );
+                // mappan „Hreinsað“ birtist í listanum
+                self.list_rx = None;
+                self.start_list(ctx);
+            }
+            Err(e) => self.say(crate::tf!("Ekki tókst að hreinsa {shown}: {e}", "Couldn't clean {shown}: {e}")),
+        }
+    }
+
     pub fn move_video(&mut self, ctx: &egui::Context, src: &Path, dir: &Path) {
         let Some(name) = src.file_name().map(|n| n.to_os_string()) else { return };
         let shown = name.to_string_lossy().to_string();
@@ -2062,8 +2081,9 @@ impl RynirApp {
     }
 
     pub fn open_file_dialog(&mut self) {
-        let exts: Vec<&str> = crate::media::VIDEO_EXTENSIONS.to_vec();
-        let mut d = rfd::FileDialog::new().add_filter(crate::i18n::t("Myndbönd", "Videos"), &exts);
+        let mut exts: Vec<&str> = crate::media::VIDEO_EXTENSIONS.to_vec();
+        exts.extend(crate::metaclean::IMAGE_EXTENSIONS);
+        let mut d = rfd::FileDialog::new().add_filter(crate::i18n::t("Myndbönd og myndir", "Videos and pictures"), &exts);
         if let Some(r) = self.browse_root() {
             d = d.set_directory(r);
         }

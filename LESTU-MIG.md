@@ -54,6 +54,17 @@
   **Delete** (á Mac Cmd+Backspace), og staðfestu (Enter eða *Eyða*). Myndbandið og
   athugasemdir þess fara í ruslafötuna (á Mac í ruslið) og má sækja þangað aftur. Á netdrifi
   er engin ruslafata: þá er eytt varanlega og ReelNotes varar við því fyrst.
+* **Myndir:** JPG, PNG, WebP, TIFF og BMP birtast í safninu eins og myndbönd. Smelltu á mynd
+  til að teikna á hana og skrifa athugasemdir (sama og á ramma í myndbandi).
+* **Fjarlægja lýsigögn** (eins og Myndahreinsir): hægrismelltu á mynd í safninu → *🧹 Fjarlægja
+  lýsigögn*, eða smelltu á hnappinn í verkfærastikunni þegar myndin er opin, eða hægrismelltu á
+  hana í Explorer → *Fjarlægja lýsigögn (ReelNotes)*. Hreint afrit með **sama nafni og sniði**
+  fer í möppuna **Hreinsað** við hlið myndarinnar; frumritið er óbreytt. Ný mynd er skrifuð úr
+  mynddílunum einum, svo C2PA-, XMP-, EXIF/GPS- og gervigreindarlýsigögn fylgja ekki, litasniði
+  er breytt í sRGB og myndin snýr rétt. JPEG er vistað með gæðum 95 (lítilsháttar endurþjöppun),
+  WebP án taps. Ef afrit með sama nafni er þegar í *Hreinsað* er því ekki breytt. Vatnsmerki
+  í mynddílunum sjálfum hverfa ekki.
+* Of löng möppunöfn eru stytt með „…“ (allt nafnið sést þegar músin er yfir).
 
 ## Klippa – setja klippur saman
 Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og **Klippa**.
@@ -91,10 +102,11 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    tungumálið er íslenska). Það er Whisper-líkan sem Language and Voice Lab við HR þjálfaði á
    um 1.000 klst. af íslensku tali (CC BY 4.0) og gerir langtum færri villur en hin.
    Glugginn byrjar á íslensku með þessu líkani og man síðasta val.
-   **Tímasetning:** raddgreining (lítil skrá, 0,9 MB) finnur hvar talað er, hver talbútur er
-   greindur sér og orðunum dreift á talið sjálft – svo textinn kemur með talinu en ekki á
-   undan því. Talið er greint í stuttum bútum (mest 6 sek.) svo ekkert detti út; það tekur
-   um tvöfalda lengd myndbandsins (2 mín. myndband ≈ 4 mín.).
+   **Tímasetning:** raddgreining (lítil skrá, 0,9 MB) finnur hvar talað er og hver talbútur er
+   greindur sér. Hvert orð fær svo tíma eftir hljóðinu sjálfu (DTW), svo rauði kassinn er á
+   orðinu sem er sagt – líka þótt líkanið missi af einhverju orði. Talið er greint í stuttum
+   bútum (mest 6 sek.) svo ekkert detti út; það tekur um 2–3 sinnum lengd myndbandsins
+   (2 mín. myndband ≈ 5 mín.).
    **Útlit (Look):** *Lines* = heilar línur. *Word by word (highlight)* = fá orð í einu (veldu
    hve mörg) með HÁSTÖFUM, og **litaður kassi færist undir orðið sem er sagt** – eins og í
    Reels/TikTok. Lit kassans má velja undir *Style of all captions → Highlight*, og þar má

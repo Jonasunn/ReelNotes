@@ -426,6 +426,93 @@ struct WOut {
 struct WSeg {
     offsets: WOff,
     text: String,
+    /// Bútar orðanna (með `-ojf`); `t_dtw` = tíminn sem bútnum var raðað á hljóðið (1/100 s).
+    #[serde(default)]
+    tokens: Vec<WTok>,
+}
+#[derive(serde::Deserialize)]
+struct WTok {
+    text: String,
+    #[serde(default = "no_time")]
+    t_dtw: i64,
+}
+fn no_time() -> i64 {
+    -1
+}
+
+/// DTW-stilling whisper.cpp fyrir líkanið (hvaða athyglishausar raða texta á hljóð).
+pub fn dtw_preset(model: &Path) -> Option<&'static str> {
+    let name = model.file_name()?.to_string_lossy().to_lowercase();
+    if name.contains("is-large") {
+        Some("large.v1")
+    } else if name.contains("ggml-base") {
+        Some("base")
+    } else if name.contains("ggml-small") {
+        Some("small")
+    } else if name.contains("ggml-medium") {
+        Some("medium")
+    } else {
+        None
+    }
+}
+
+/// Orð með tíma (sekúndur frá upphafi búts) úr DTW-tímum whisper. Orðin sjálf koma úr textanum
+/// (bútar geta skipt íslenskum staf í tvennt); bútur sem byrjar á bili byrjar nýtt orð.
+/// None ef tíma vantar eða orðin passa ekki saman (þá er orðunum dreift á talið í staðinn).
+fn dtw_words(segs: &[WSeg]) -> Option<Vec<(String, f64)>> {
+    let mut out = vec![];
+    for seg in segs {
+        let words: Vec<&str> = seg.text.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
+        }
+        let mut starts: Vec<i64> = vec![];
+        for t in &seg.tokens {
+            if t.text.starts_with("[_") || t.text.starts_with("<|") || t.text.trim().is_empty() {
+                continue;
+            }
+            if t.text.starts_with(' ') || starts.is_empty() {
+                starts.push(t.t_dtw);
+            }
+        }
+        if starts.len() != words.len() || starts.iter().any(|t| *t < 0) {
+            return None;
+        }
+        for (w, t) in words.iter().zip(starts) {
+            out.push((w.to_string(), t as f64 / 100.0));
+        }
+    }
+    Some(out)
+}
+
+/// Orð með DTW-tímum sett á talið: `off` = hvar búturinn byrjar, `pieces` = talbútar hans.
+/// Orð sem lendir í þögn fer á upphaf næsta talbúts; hvert orð endar þar sem það næsta byrjar
+/// (en ekki inni í þögn).
+pub fn place_words(words: &[(String, f64)], pieces: &[(f64, f64)], off: f64) -> Vec<(f64, f64, String)> {
+    let piece_of = |t: f64| pieces.iter().position(|(a, b)| t >= *a - 1e-9 && t <= *b + 1e-9);
+    let mut starts: Vec<f64> = vec![];
+    for (_, t) in words {
+        let mut s = off + t;
+        if piece_of(s).is_none() {
+            s = match pieces.iter().find(|(a, _)| *a > s) {
+                Some((a, _)) => *a,
+                None => pieces.last().map(|p| p.1 - 0.1).unwrap_or(s),
+            };
+        }
+        if let Some(prev) = starts.last() {
+            s = s.max(prev + 0.04);
+        }
+        starts.push(s);
+    }
+    (0..words.len())
+        .map(|i| {
+            let s = starts[i];
+            let piece_end = piece_of(s).map(|k| pieces[k].1).unwrap_or(s + 0.4);
+            let next = starts.get(i + 1).copied().unwrap_or(piece_end);
+            let e = next.min(piece_end).max(s + 0.08);
+            (s, e, words[i].0.clone())
+        })
+        .collect()
 }
 #[derive(serde::Deserialize)]
 struct WOff {
@@ -554,6 +641,12 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
     // -nt: engir tímar frá líkaninu (orðunum er dreift á talið). Íslenska líkanið var þjálfað
     // án tíma og hoppar þá oft yfir hluta af talinu; án þeirra fækkaði villum úr 16% í 11%.
     cmd.current_dir(work).arg("-m").arg(model).args(["-l", lang, "-nt", "-oj", "-np", "-t", &threads.to_string()]);
+    // DTW: hvert orð fær tíma eftir hljóðinu sjálfu (rauði kassinn fylgir talinu, líka þegar
+    // líkanið missir af orðum). Þarf -nfa (DTW virkar ekki með „flash attention“).
+    let dtw = dtw_preset(model);
+    if let Some(p) = dtw {
+        cmd.args(["-ojf", "-nfa", "-dtw", p]);
+    }
     for name in &names {
         cmd.arg("-f").arg(name);
     }
@@ -569,6 +662,19 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
         let _ = std::fs::remove_file(&json);
         let _ = std::fs::remove_file(work.join(name));
         let Ok(out) = serde_json::from_str::<WOut>(&String::from_utf8_lossy(&bytes)) else { continue };
+        let placed = dtw_words(&out.transcription).map(|ws| {
+            let ws: Vec<(String, f64)> = ws.into_iter().filter(|(w, _)| !(w.starts_with('[') || w.starts_with('(') && w.ends_with(')'))).collect();
+            place_words(&ws, ch, ch[0].0)
+        });
+        if let Some(placed) = placed.filter(|p| !p.is_empty()) {
+            for (a, b, w) in placed {
+                let (a, b) = (job.start + a / speed, (job.start + b / speed).min(job.start + job.dur));
+                if b > a {
+                    caps.push(Caption { start: a, end: b, text: w.clone(), words: vec![(a, b, w)] });
+                }
+            }
+            continue;
+        }
         let words: Vec<String> = out
             .transcription
             .iter()
@@ -632,6 +738,39 @@ pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dtw_times_place_each_word_on_the_speech() {
+        // whisper -ojf: "bílsprengja" er skipt í búta (líka inni í „í“), tímar í 1/100 s
+        let js = r#"{"transcription":[{"offsets":{"from":0,"to":3000},"text":" bílsprengja sprakk í gær",
+            "tokens":[{"text":"[_BEG_]","t_dtw":-1},{"text":" b","t_dtw":6},{"text":"\u00ed","t_dtw":8},{"text":"lsprengja","t_dtw":20},
+            {"text":" sp","t_dtw":72},{"text":"rakk","t_dtw":86},{"text":" í","t_dtw":116},{"text":" gær","t_dtw":250},
+            {"text":"<|endoftext|>","t_dtw":-1}]}]}"#;
+        let out: WOut = serde_json::from_str(js).unwrap();
+        let ws = dtw_words(&out.transcription).unwrap();
+        assert_eq!(ws.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ["bílsprengja", "sprakk", "í", "gær"]);
+        assert!((ws[1].1 - 0.72).abs() < 1e-9);
+        // búturinn byrjar á 10 s; þögn milli 11.3 og 12.2 s
+        let pieces = [(10.0, 11.3), (12.2, 13.0)];
+        let p = place_words(&ws, &pieces, 10.0);
+        assert!((p[0].0 - 10.06).abs() < 1e-9 && (p[1].0 - 10.72).abs() < 1e-9);
+        // „í“ á 11.16 s endar ekki inni í þögninni heldur þar sem talbútnum lýkur
+        assert!((p[2].0 - 11.16).abs() < 1e-9 && (p[2].1 - 11.3).abs() < 1e-9);
+        // „gær“ (12.5 s) er í seinni talbútnum og endar með honum
+        assert!((p[3].0 - 12.5).abs() < 1e-9 && (p[3].1 - 13.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn word_in_a_pause_moves_to_the_next_speech_and_missing_times_fall_back() {
+        let ws = vec![("a".to_string(), 0.1), ("b".to_string(), 1.5)];
+        let p = place_words(&ws, &[(0.0, 1.0), (2.0, 3.0)], 0.0);
+        assert!((p[1].0 - 2.0).abs() < 1e-9, "word in the pause starts when the speech does");
+        let js = r#"{"transcription":[{"offsets":{"from":0,"to":1000},"text":" já nei","tokens":[{"text":" já","t_dtw":-1},{"text":" nei","t_dtw":40}]}]}"#;
+        let out: WOut = serde_json::from_str(js).unwrap();
+        assert!(dtw_words(&out.transcription).is_none());
+        assert_eq!(dtw_preset(Path::new("C:/x/ggml-is-large-q5_0.bin")), Some("large.v1"));
+        assert_eq!(dtw_preset(Path::new("ggml-small.bin")), Some("small"));
+    }
 
     #[test]
     fn words_follow_the_speech_pieces() {

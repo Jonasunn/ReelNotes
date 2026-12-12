@@ -26,6 +26,11 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "gif",
 ];
 
+/// Skrá sem hægt er að skoða og gera athugasemdir við: myndband eða mynd (jpg, png …).
+pub fn is_reviewable(p: &Path) -> bool {
+    is_video(p) || crate::metaclean::is_image(p)
+}
+
 pub fn is_video(p: &Path) -> bool {
     p.extension()
         .map(|e| {
@@ -200,7 +205,37 @@ pub fn parse_timecode(tc: &str, fps: i64) -> Option<i64> {
     Some(((parts[0] * 60 + parts[1]) * 60 + parts[2]) * fps + parts[3])
 }
 
+/// Mynd (jpg, png …) lesin beint, rétt snúin eftir EXIF, minnkuð í mesta lagi `max_w` á breidd.
+pub fn load_picture(path: &Path, max_w: u32) -> Option<FrameImg> {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let o = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec).ok()?;
+    img.apply_orientation(o);
+    let img = if img.width() > max_w { img.resize(max_w, u32::MAX, image::imageops::FilterType::Triangle) } else { img };
+    let rgba = img.to_rgba8();
+    Some(FrameImg { w: rgba.width(), h: rgba.height(), rgba: rgba.into_raw() })
+}
+
+/// Stærð myndar eins og hún birtist (eftir EXIF-snúningi).
+fn picture_size(path: &Path) -> Option<(u32, u32)> {
+    use image::metadata::Orientation::*;
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = dec.dimensions();
+    Some(match dec.orientation().unwrap_or(NoTransforms) {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (h, w),
+        _ => (w, h),
+    })
+}
+
 pub fn probe(tools: &Tools, path: &Path) -> Result<MediaInfo, String> {
+    // Mynd: einn rammi, lesinn beint (ffmpeg les ekki myndir sem straum)
+    if crate::metaclean::is_image(path) {
+        let (width, height) = picture_size(path).ok_or_else(|| crate::i18n::t("Gat ekki lesið myndina.", "Couldn't read the picture.").to_string())?;
+        let codec = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        return Ok(MediaInfo { path: path.to_path_buf(), width, height, fps: 25.0, frames: 1, duration: 0.0, has_audio: false, tc_start: 0, codec, audio_channels: 0 });
+    }
     let out = command(&tools.ffprobe)
         .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"])
         .arg(path)
@@ -277,6 +312,13 @@ pub struct FrameImg {
 
 /// Les einn ramma sem PNG (fyrir útflutning).
 pub fn frame_png(tools: &Tools, info: &MediaInfo, frame: i64, width: u32) -> Option<Vec<u8>> {
+    if crate::metaclean::is_image(&info.path) {
+        let f = load_picture(&info.path, width)?;
+        let img = image::RgbaImage::from_raw(f.w, f.h, f.rgba)?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png).ok()?;
+        return Some(out.into_inner());
+    }
     let t = ((frame as f64 - 0.5).max(0.0)) / info.fps;
     let out = command(&tools.ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{t:.4}"), "-i"])
@@ -305,6 +347,9 @@ pub fn frame_png(tools: &Tools, info: &MediaInfo, frame: i64, width: u32) -> Opt
 
 /// Lítil smámynd fyrir safnlistann.
 pub fn thumbnail(tools: &Tools, path: &Path) -> Option<FrameImg> {
+    if crate::metaclean::is_image(path) {
+        return load_picture(path, 160);
+    }
     let info = probe(tools, path).ok()?;
     let w: u32 = 160;
     let h = (((info.height as f64) * w as f64 / info.width.max(1) as f64).round() as u32).max(2);
@@ -365,6 +410,23 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new(tools: Tools, info: MediaInfo) -> Decoder {
+        // Mynd: einn rammi lesinn beint og geymdur
+        if crate::metaclean::is_image(&info.path) {
+            let shared = Arc::new((Mutex::new(DecState { limit: 0, forward: true, ..Default::default() }), Condvar::new()));
+            let s2 = shared.clone();
+            let (w, _) = info.decode_size();
+            std::thread::spawn(move || {
+                let img = load_picture(&info.path, w);
+                let mut st = s2.0.lock().unwrap();
+                match img {
+                    Some(f) => {
+                        st.cache.insert(0, Arc::new(f));
+                    }
+                    None => st.failed = Some(crate::i18n::t("Gat ekki lesið myndina.", "Couldn't read the picture.").into()),
+                }
+            });
+            return Decoder { shared };
+        }
         let shared = Arc::new((
             Mutex::new(DecState {
                 limit: info.frames - 1,

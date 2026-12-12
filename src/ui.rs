@@ -384,8 +384,15 @@ fn ui_status(app: &mut RynirApp, ui: &mut egui::Ui) {
                 );
             }
         } else {
+            let pics = app.library.iter().filter(|i| crate::metaclean::is_image(&i.path)).count();
+            let vids = app.library.len() - pics;
+            let text = if pics == 0 {
+                tf!("{vids} myndbönd í möppunni og undirmöppum", "{vids} videos in this folder and subfolders")
+            } else {
+                tf!("{vids} myndbönd og {pics} myndir í möppunni og undirmöppum", "{vids} videos and {pics} pictures in this folder and subfolders")
+            };
             ui.label(
-                RichText::new(tf!("{} myndbönd í möppunni og undirmöppum", "{} videos in this folder and subfolders", app.library.len()))
+                RichText::new(text)
                     .small()
                     .color(TEXT_DIM),
             );
@@ -785,7 +792,18 @@ fn ui_toolbar(app: &mut RynirApp, ui: &mut egui::Ui) {
             app.do_undo(true);
         }
         ui.separator();
-        if ui
+        // Mynd: „Fjarlægja lýsigögn“ í stað þjöppunar (hún er fyrir myndbönd)
+        let picture = app.player.as_ref().map(|p| p.info.path.clone()).filter(|p| crate::metaclean::is_image(p));
+        if let Some(p) = picture {
+            if ui
+                .button(t("Fjarlægja lýsigögn", "Remove metadata"))
+                .on_hover_text(t("Hreint afrit (án EXIF/GPS, XMP, C2PA og gervigreindarmerkinga) í möppuna „Hreinsað“", "Clean copy (without EXIF/GPS, XMP, C2PA and AI labels) in the “Hreinsað” folder"))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                app.clean_metadata(&ctx, &p);
+            }
+        } else if ui
             .button(t("Þjappa…", "Compress…"))
             .on_hover_text(t("Þjappa myndbandinu með HandBrake-forstillingum  Ctrl+Shift+E", "Compress the video with HandBrake presets  Ctrl+Shift+E"))
             .clicked()

@@ -15,6 +15,7 @@ mod lan;
 mod export;
 mod library;
 mod media;
+mod metaclean;
 mod panels;
 mod ping;
 mod review;
@@ -56,6 +57,8 @@ pub struct Args {
     pub at: Option<f64>,
     /// `--compress-puls <myndband>`: „Þjappa fyrir Púls Media“ úr hægrismellsvalmynd Explorer.
     pub compress_puls: Option<PathBuf>,
+    /// `--clean-metadata <mynd>`: „Fjarlægja lýsigögn“ úr hægrismellsvalmynd Explorer (án glugga).
+    pub clean_metadata: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -78,6 +81,7 @@ fn parse_args() -> Args {
         project: None,
         at: None,
         compress_puls: None,
+        clean_metadata: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -109,11 +113,29 @@ fn parse_args() -> Args {
             "--project" => args.project = it.next().map(PathBuf::from),
             "--at" => args.at = it.next().and_then(|s| s.parse().ok()),
             "--compress-puls" => args.compress_puls = it.next().map(PathBuf::from),
+            "--clean-metadata" => args.clean_metadata = it.next().map(PathBuf::from),
             other if !other.starts_with('-') => args.open = Some(PathBuf::from(other)),
             _ => {}
         }
     }
     args
+}
+
+/// Einföld skilaboð án glugga forritsins (t.d. ef ekki tókst að hreinsa mynd úr Explorer).
+fn message_box(title: &str, text: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+        let w = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+        let (t, m) = (w(title), w(text));
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONWARNING);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, text);
+    }
 }
 
 fn headless_export(args: &Args, out: &std::path::Path) -> Result<(), String> {
@@ -175,6 +197,28 @@ fn install_crash_log() {
 fn main() -> eframe::Result<()> {
     install_crash_log();
     let args = parse_args();
+    // Hægrismellt á mynd í Explorer → „Fjarlægja lýsigögn“: hreint afrit í „Hreinsað“ og
+    // Explorer sýnir það; enginn ReelNotes-gluggi opnast.
+    if let Some(p) = args.clean_metadata.clone() {
+        i18n::set(args.lang.unwrap_or(settings::Settings::load().language));
+        let p = std::path::absolute(&p).unwrap_or(p);
+        match metaclean::clean(&p) {
+            Ok(out) => {
+                println!("{}", out.display());
+                if std::env::var_os("RYNIR_TEST_NO_REVEAL").is_none() {
+                    media::reveal_in_system(&out);
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                if std::env::var_os("RYNIR_TEST_NO_REVEAL").is_none() {
+                    message_box("ReelNotes", &e);
+                }
+                std::process::exit(1);
+            }
+        }
+    }
     if let Some(preset) = args.compress.clone() {
         let Some(video) = args.open.clone() else {
             eprintln!("Notkun: --compress <forstilling> --open <myndband> (--out <skrá> | --overwrite)");

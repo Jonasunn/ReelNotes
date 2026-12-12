@@ -67,6 +67,20 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\ReelNote
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mp4\shell\ReelNotesPuls"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.mov\shell\ReelNotesPuls"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\ReelNotesOpen"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\ReelNotesClean"; Flags: uninsdeletekey dontcreatekey
 
 [Run]
 ; Pings on the local network (UDP port 47811). When installed for all users (as administrator)

@@ -212,6 +212,8 @@ enum LibAction {
     Refresh,
     PickFolder,
     CompressNow(PathBuf),
+    /// Hreint afrit af mynd án lýsigagna (eins og Myndahreinsir).
+    CleanMeta(PathBuf),
     CompressDialog(PathBuf),
 }
 
@@ -613,6 +615,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             LibAction::PickFolder => app.pick_folder(ctx),
             LibAction::CompressNow(p) => app.compress_now(&p),
+            LibAction::CleanMeta(p) => app.clean_metadata(ctx, &p),
             LibAction::CompressDialog(p) => app.open_compress_dialog(&p, ctx),
         }
     }
@@ -671,20 +674,30 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
         let at_computer = app.browse_root().map(|d| crate::drives::is_computer(&d)).unwrap_or(false);
         let known = !at_computer && (app.lib_rx.is_none() || !inside.is_empty());
         let tx = rect.left() + 48.0;
-        let galley = painter.layout(
-            f.name.clone(),
-            FontId::proportional(13.5),
-            Color32::from_gray(225),
-            (rect.right() - tx - 44.0).max(40.0),
-        );
+        // Ein lína: of langt nafn er stytt með „…“ aftast (allt nafnið sést þegar músin er yfir)
+        let mut job = egui::text::LayoutJob::single_section(f.name.clone(), egui::TextFormat::simple(FontId::proportional(13.5), Color32::from_gray(225)));
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - tx - 44.0).max(40.0));
+        let galley = painter.layout_job(job);
         let name_y = if known { rect.top() + 4.0 } else { rect.center().y - galley.size().y / 2.0 };
         painter.galley(Pos2::new(tx, name_y), galley, Color32::WHITE);
         if known {
-            let n = inside.len();
-            let sub = match n {
-                0 => t("Engin myndbönd", "No videos").to_string(),
+            let pics = inside.iter().filter(|i| crate::metaclean::is_image(&i.path)).count();
+            let n = inside.len() - pics;
+            let vids = match n {
+                0 => String::new(),
                 1 => t("1 myndband", "1 video").to_string(),
                 _ => tf!("{n} myndbönd", "{n} videos"),
+            };
+            let imgs = match pics {
+                0 => String::new(),
+                1 => t("1 mynd", "1 picture").to_string(),
+                _ => tf!("{pics} myndir", "{pics} pictures"),
+            };
+            let sub = match (vids.is_empty(), imgs.is_empty()) {
+                (true, true) => t("Engin myndbönd", "No videos").to_string(),
+                (false, true) => vids,
+                (true, false) => imgs,
+                (false, false) => format!("{vids} · {imgs}"),
             };
             let sub = if open > 0 { tf!("{sub} · {open} opnar", "{sub} · {open} open") } else { sub };
             painter.text(
@@ -711,7 +724,8 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
     }
     // Myndband dregið hingað: færa það í þessa möppu.
     drop_target(ui, &resp, rect, &f.path, acts);
-    let resp = resp.on_hover_text(f.path.display().to_string());
+    let resp = resp.on_hover_text(format!("{}
+{}", f.name, f.path.display()));
     if resp.clicked() {
         acts.push(LibAction::Navigate(f.path.clone()));
     }
@@ -822,7 +836,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         );
         // Skráarstærð; appelsínugul ef hún er yfir Púls-mörkunum (2,5 MB).
         if item.size > 0 {
-            let too_big = item.size > crate::compress::PULS_MAX_BYTES;
+            let too_big = item.size > crate::compress::PULS_MAX_BYTES && !crate::metaclean::is_image(&item.path);
             painter.text(
                 Pos2::new(sub_rect.right() + 10.0, rect.bottom() - 7.0),
                 Align2::LEFT_BOTTOM,
@@ -860,7 +874,8 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
             tf!("Athugasemdir frá: {}", "Notes from: {}", item.summary.users.join(", "))
         }
     );
-    let hover = if item.size > crate::compress::PULS_MAX_BYTES {
+    let picture = crate::metaclean::is_image(&item.path);
+    let hover = if item.size > crate::compress::PULS_MAX_BYTES && !picture {
         format!(
             "{hover}\n{}",
             tf!(
@@ -881,8 +896,9 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
 
     // „Þjappa strax“-hnappur (sjálfgefið Púls). Teiknaður ofan á línuna svo hann fái smellinn.
     let b = Rect::from_center_size(Pos2::new(rect.right() - 46.0, rect.center().y), Vec2::splat(24.0));
-    let bresp = ui.interact(b, ui.id().with(("quick_compress", &item.path)), Sense::click());
-    if ui.is_rect_visible(b) {
+    // (myndir eru ekki þjappaðar: enginn hnappur)
+    let bresp = ui.interact(if picture { Rect::NOTHING } else { b }, ui.id().with(("quick_compress", &item.path)), Sense::click());
+    if ui.is_rect_visible(b) && !picture {
         let running = app.compress.is_running(&item.path);
         let queued = app.compress.is_queued(&item.path);
         let p = ui.painter();
@@ -937,14 +953,28 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
             acts.push(LibAction::AddToEdit(item.path.clone()));
             ui.close_menu();
         }
-        if ui.button(t("Þjappa myndbandi…", "Compress video…")).clicked() {
-            acts.push(LibAction::CompressDialog(item.path.clone()));
-            ui.close_menu();
-        }
-        let quick = app.quick_compress_tip(&item.path);
-        if ui.button(quick).clicked() {
-            acts.push(LibAction::CompressNow(item.path.clone()));
-            ui.close_menu();
+        if picture {
+            if ui
+                .button(t("🧹 Fjarlægja lýsigögn", "🧹 Remove metadata"))
+                .on_hover_text(t(
+                    "Hreint afrit með sama nafni í möppunni „Hreinsað“: án EXIF/GPS, XMP, C2PA og gervigreindarmerkinga. Frumritið er óbreytt.",
+                    "A clean copy with the same name in the “Hreinsað” folder: without EXIF/GPS, XMP, C2PA and AI labels. The original is unchanged.",
+                ))
+                .clicked()
+            {
+                acts.push(LibAction::CleanMeta(item.path.clone()));
+                ui.close_menu();
+            }
+        } else {
+            if ui.button(t("Þjappa myndbandi…", "Compress video…")).clicked() {
+                acts.push(LibAction::CompressDialog(item.path.clone()));
+                ui.close_menu();
+            }
+            let quick = app.quick_compress_tip(&item.path);
+            if ui.button(quick).clicked() {
+                acts.push(LibAction::CompressNow(item.path.clone()));
+                ui.close_menu();
+            }
         }
         ui.separator();
         if ui.button(tf!("Sýna í {}", "Show in {}", file_manager())).clicked() {

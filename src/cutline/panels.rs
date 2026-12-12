@@ -153,23 +153,35 @@ pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
                 LeftTab::Filters => &["Filters"],
                 LeftTab::Adjustment => &["Adjust"],
             };
-            let nav = Rect::from_min_max(pos2(full.left(), tabs_r.bottom() + 1.0), pos2(full.left() + 84.0, full.bottom()));
-            for (i, s) in subs.iter().enumerate() {
-                let r = Rect::from_min_size(pos2(nav.left() + 6.0, nav.top() + 8.0 + i as f32 * 32.0), vec2(nav.width() - 12.0, 28.0));
-                let resp = ui.interact(r, ui.id().with(("sub", i)), Sense::click());
-                let active = app.left_sub == i;
-                if active {
-                    ui.painter().rect_filled(r, 4.0, theme::CARD);
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(r, 4.0, theme::CARD_HOVER);
+            // Litlir flipar efst á fletinum (aðeins ef valið er um fleiri en eitt)
+            let mut top = tabs_r.bottom() + 1.0;
+            if subs.len() > 1 {
+                let bar = Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), 32.0));
+                let mut x = bar.left() + 12.0;
+                for (i, s) in subs.iter().enumerate() {
+                    let g = ui.fonts(|f| f.layout_no_wrap(s.to_string(), egui::FontId::proportional(12.0), Color32::WHITE));
+                    let r = Rect::from_min_size(pos2(x - 8.0, bar.top() + 5.0), vec2(g.size().x + 16.0, 22.0));
+                    let resp = ui.interact(r, ui.id().with(("sub", i)), Sense::click());
+                    let active = app.left_sub == i;
+                    if active {
+                        ui.painter().rect_filled(r, 4.0, theme::CARD);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 4.0, theme::CARD_HOVER);
+                    }
+                    let col = if active { theme::TEXT_STRONG } else if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+                    ui.painter().galley(pos2(x, r.center().y - g.size().y / 2.0), g.clone(), col);
+                    if active {
+                        ui.painter().rect_filled(Rect::from_min_size(pos2(x, bar.bottom() - 2.0), vec2(g.size().x, 2.0)), 1.0, theme::ACCENT);
+                    }
+                    if resp.clicked() {
+                        app.left_sub = i;
+                    }
+                    x += g.size().x + 22.0;
                 }
-                ui.painter().text(r.left_center() + vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, *s, egui::FontId::proportional(12.0), if active { theme::TEXT_STRONG } else { theme::TEXT_DIM });
-                if resp.clicked() {
-                    app.left_sub = i;
-                }
+                ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, theme::LINE));
+                top = bar.bottom() + 1.0;
             }
-            ui.painter().line_segment([nav.right_top(), nav.right_bottom()], Stroke::new(1.0, theme::LINE));
-            let content = Rect::from_min_max(pos2(nav.right() + 10.0, nav.top() + 8.0), pos2(full.right() - 8.0, full.bottom() - 4.0));
+            let content = Rect::from_min_max(pos2(full.left() + 12.0, top + 8.0), pos2(full.right() - 8.0, full.bottom() - 4.0));
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(egui::Layout::top_down(egui::Align::Min)));
             let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             // Test: RYNIR_TEST_SCROLL=<px> scrolls this panel down (to check what's below).

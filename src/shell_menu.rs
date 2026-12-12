@@ -5,6 +5,8 @@
 
 /// Skráargerðirnar sem fá valmyndina.
 pub const EXTENSIONS: [&str; 2] = [".mp4", ".mov"];
+/// Myndir: „Opna með ReelNotes“ (athugasemdir) og „Fjarlægja lýsigögn“.
+pub const IMAGE_EXTENSIONS: [&str; 7] = [".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"];
 
 /// Skráir valmyndina ef forritið er „ReelNotes.exe“ (ekki þróunarútgáfa). Skilar villu ef
 /// ekki tókst að skrifa.
@@ -14,9 +16,9 @@ pub fn register(lang: crate::i18n::Lang) -> Result<bool, String> {
     if name != "reelnotes.exe" {
         return Ok(false);
     }
-    let (open, puls) = match lang {
-        crate::i18n::Lang::En => ("Open with ReelNotes", "Compress for Púls Media"),
-        _ => ("Opna með ReelNotes", "Þjappa fyrir Púls Media"),
+    let (open, puls, clean) = match lang {
+        crate::i18n::Lang::En => ("Open with ReelNotes", "Compress for Púls Media", "Remove metadata (ReelNotes)"),
+        _ => ("Opna með ReelNotes", "Þjappa fyrir Púls Media", "Fjarlægja lýsigögn (ReelNotes)"),
     };
     let exe_s = exe.display().to_string();
     for ext in EXTENSIONS {
@@ -27,6 +29,15 @@ pub fn register(lang: crate::i18n::Lang) -> Result<bool, String> {
         set(&format!("{base}\\ReelNotesPuls"), None, puls)?;
         set(&format!("{base}\\ReelNotesPuls"), Some("Icon"), &exe_s)?;
         set(&format!("{base}\\ReelNotesPuls\\command"), None, &format!("\"{exe_s}\" --compress-puls \"%1\""))?;
+    }
+    for ext in IMAGE_EXTENSIONS {
+        let base = format!("Software\\Classes\\SystemFileAssociations\\{ext}\\shell");
+        set(&format!("{base}\\ReelNotesOpen"), None, open)?;
+        set(&format!("{base}\\ReelNotesOpen"), Some("Icon"), &exe_s)?;
+        set(&format!("{base}\\ReelNotesOpen\\command"), None, &format!("\"{exe_s}\" --open \"%1\""))?;
+        set(&format!("{base}\\ReelNotesClean"), None, clean)?;
+        set(&format!("{base}\\ReelNotesClean"), Some("Icon"), &exe_s)?;
+        set(&format!("{base}\\ReelNotesClean\\command"), None, &format!("\"{exe_s}\" --clean-metadata \"%1\""))?;
     }
     Ok(true)
 }

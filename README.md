@@ -48,6 +48,12 @@ Interface in **English** and **Icelandic**.
 - Windows Explorer: right-click an .mp4/.mov → **Open with ReelNotes** or **Compress for Púls
   Media** (added for the current user when ReelNotes starts; on Windows 11 under *Show more
   options*). If ReelNotes is already open, the file goes to that window.
+- **Pictures** (JPG, PNG, WebP, TIFF, BMP) show up in the library like videos: draw on them and
+  write notes the same way.
+- **Remove metadata** from a picture (right-click in the library, the toolbar button, or
+  Explorer → *Remove metadata (ReelNotes)*): a clean copy with the same name and format goes
+  into a *Hreinsað* folder beside it, written from the pixels only — no C2PA, XMP, EXIF/GPS or
+  AI labels, colour profile converted to sRGB, rotation kept. The original is unchanged.
 - Delete a video (right-click → *Delete…*): it goes to the Recycle Bin / Trash together with
   its notes. On a network drive, which has no Recycle Bin, you're warned that it's permanent.
 
@@ -73,7 +79,8 @@ Interface in **English** and **Icelandic**.
   [Language and Voice Lab, Reykjavík University](https://huggingface.co/language-and-voice-lab/whisper-large-icelandic-62640-steps-967h)
   (CC BY 4.0), with far fewer mistakes. Voice detection
   ([Silero VAD](https://huggingface.co/ggml-org/whisper-vad)) finds where speech is, so the
-  captions follow the speech. Every
+  captions follow the speech, and each word is timed against the sound itself (whisper DTW),
+  so the highlight box sits on the word being said. Every
   line can be rewritten, and all captions restyled at once. *Word by word* look: a few words
   at a time in capitals, with a coloured box that moves under each word as it is said (also
   in the exported video). Caption length and size follow the
