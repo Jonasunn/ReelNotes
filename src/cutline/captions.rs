@@ -7,6 +7,7 @@
 use crate::cutline::media;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use crate::cutline::tt::tt;
 
 /// whisper.cpp Windows build used when none is installed (pinned so it doesn't change under us).
 const WHISPER_ZIP_URL: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
@@ -320,10 +321,10 @@ pub fn find_model(data_dir: &Path, quality: usize) -> Option<PathBuf> {
 pub fn missing(data_dir: &Path, quality: usize) -> Vec<String> {
     let mut v = vec![];
     if find_whisper(data_dir).is_none() {
-        v.push(if cfg!(windows) { "the speech recognition program (9 MB)".to_string() } else { "whisper-cpp (install with Homebrew: brew install whisper-cpp)".to_string() });
+        v.push(if cfg!(windows) { tt("the speech recognition program (9 MB)").to_string() } else { "whisper-cpp (install with Homebrew: brew install whisper-cpp)".to_string() });
     }
     if find_model(data_dir, quality).is_none() {
-        v.push(format!("the speech model \"{}\"", MODELS[quality].0));
+        v.push(crate::tf!("talgreiningarlíkanið „{}“", "the speech model \"{}\"", tt(MODELS[quality].0)));
     }
     v
 }
@@ -338,7 +339,7 @@ fn download(url: &str, to: &Path, expected: u64, label: &str, tx: &Sender<CapMsg
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     let part = to.with_extension("part");
-    let _ = tx.send(CapMsg::Status(format!("Downloading {label}…")));
+    let _ = tx.send(CapMsg::Status(crate::tf!("Sæki {label}…", "Downloading {label}…")));
     let mut child = media::command(Path::new(&curl()))
         .args(["-L", "--fail", "--silent", "--show-error", "-o"])
         .arg(&part)
@@ -346,7 +347,7 @@ fn download(url: &str, to: &Path, expected: u64, label: &str, tx: &Sender<CapMsg
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Couldn't start curl to download {label}: {e}"))?;
+        .map_err(|e| crate::tf!("Gat ekki ræst curl til að sækja {label}: {e}", "Couldn't start curl to download {label}: {e}"))?;
     loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
             if !st.success() {
@@ -355,7 +356,7 @@ fn download(url: &str, to: &Path, expected: u64, label: &str, tx: &Sender<CapMsg
                     use std::io::Read;
                     let _ = s.read_to_string(&mut err);
                 }
-                return Err(format!("Couldn't download {label}. Check the internet connection. {}", err.trim()));
+                return Err(crate::tf!("Ekki tókst að sækja {label}. Athugaðu nettenginguna. {}", "Couldn't download {label}. Check the internet connection. {}", err.trim()));
             }
             break;
         }
@@ -372,41 +373,41 @@ fn download(url: &str, to: &Path, expected: u64, label: &str, tx: &Sender<CapMsg
 fn fetch(data_dir: &Path, quality: usize, tx: &Sender<CapMsg>) -> Result<(), String> {
     if find_whisper(data_dir).is_none() {
         if !cfg!(windows) {
-            return Err("Speech recognition needs whisper-cpp. Install it with Homebrew (brew install whisper-cpp) and try again.".into());
+            return Err(tt("Speech recognition needs whisper-cpp. Install it with Homebrew (brew install whisper-cpp) and try again.").into());
         }
         let dir = data_dir.join("whisper");
         let zip = dir.join("whisper-bin-x64.zip");
-        download(WHISPER_ZIP_URL, &zip, 9_168_428, "the speech recognition program", tx)?;
-        let _ = tx.send(CapMsg::Status("Unpacking…".into()));
+        download(WHISPER_ZIP_URL, &zip, 9_168_428, tt("the speech recognition program"), tx)?;
+        let _ = tx.send(CapMsg::Status(tt("Unpacking…").into()));
         let ok = media::command(Path::new(&exe("tar"))).arg("-xf").arg(&zip).arg("-C").arg(&dir).status().map(|s| s.success()).unwrap_or(false);
         let _ = std::fs::remove_file(&zip);
         if !ok || find_whisper(data_dir).is_none() {
-            return Err("Couldn't unpack the speech recognition program.".into());
+            return Err(tt("Couldn't unpack the speech recognition program.").into());
         }
     }
     // raddgreining (lítil skrá) svo textinn fylgi talinu
     if find_vad(data_dir).is_none() {
         let to = data_dir.join("whisper").join(VAD_FILE);
-        if download(VAD_URL, &to, VAD_SIZE, "voice detection", tx).is_ok() && sha256_file(&to).ok().as_deref() != Some(VAD_SHA256) {
+        if download(VAD_URL, &to, VAD_SIZE, tt("voice detection"), tx).is_ok() && sha256_file(&to).ok().as_deref() != Some(VAD_SHA256) {
             let _ = std::fs::remove_file(&to);
         }
     }
     if find_model(data_dir, quality).is_none() {
         let (label, file, size) = MODELS[quality];
         let to = data_dir.join("whisper").join(file);
-        let what = format!("the speech model \"{label}\"");
+        let what = crate::tf!("talgreiningarlíkanið „{}“", "the speech model \"{}\"", tt(label));
         if quality == ICELANDIC {
             // tvö eins afrit: reyna það seinna ef það fyrra svarar ekki; gátsumma staðfest
             let mut last = String::new();
             for url in ICELANDIC_URLS {
                 match download(url, &to, size, &what, tx) {
                     Ok(()) => {
-                        let _ = tx.send(CapMsg::Status("Checking the download…".into()));
+                        let _ = tx.send(CapMsg::Status(tt("Checking the download…").into()));
                         if sha256_file(&to)? == ICELANDIC_SHA256 {
                             return Ok(());
                         }
                         let _ = std::fs::remove_file(&to);
-                        last = "The downloaded Icelandic model was damaged (wrong checksum).".into();
+                        last = tt("The downloaded Icelandic model was damaged (wrong checksum).").into();
                     }
                     Err(e) => last = e,
                 }
@@ -523,7 +524,7 @@ struct WOff {
 /// Turn whisper's JSON into captions placed on the timeline for `job`.
 pub fn parse_whisper_json(bytes: &[u8], job: &Job) -> Result<Vec<Caption>, String> {
     let s = String::from_utf8_lossy(bytes);
-    let out: WOut = serde_json::from_str(&s).map_err(|e| format!("Unreadable speech recognition result: {e}"))?;
+    let out: WOut = serde_json::from_str(&s).map_err(|e| crate::tf!("Ólæsileg niðurstaða talgreiningar: {e}", "Unreadable speech recognition result: {e}"))?;
     let speed = if job.speed > 0.0 { job.speed } else { 1.0 };
     let mut v = vec![];
     for seg in out.transcription {
@@ -587,9 +588,9 @@ fn transcribe_inner(job: &Job, whisper: &Path, model: &Path, lang: &str, vad: Op
         .args(["-l", lang, "-ml", "1", "-sow", "-oj", "-np", "-t", &threads.to_string(), "-of"])
         .arg(&base)
         .output()
-        .map_err(|e| format!("Couldn't start speech recognition: {e}"))?;
+        .map_err(|e| crate::tf!("Gat ekki ræst talgreininguna: {e}", "Couldn't start speech recognition: {e}"))?;
     let json = base.with_extension("json");
-    let bytes = std::fs::read(&json).map_err(|_| format!("Speech recognition failed. {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")))?;
+    let bytes = std::fs::read(&json).map_err(|_| crate::tf!("Talgreiningin mistókst. {}", "Speech recognition failed. {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")))?;
     let _ = std::fs::remove_file(&wav);
     let _ = std::fs::remove_file(&json);
     parse_whisper_json(&bytes, job)
@@ -652,7 +653,7 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
     }
     let res = cmd.output();
     if let Err(e) = res {
-        return Some(Err(format!("Couldn't start speech recognition: {e}")));
+        return Some(Err(crate::tf!("Gat ekki ræst talgreininguna: {e}", "Couldn't start speech recognition: {e}")));
     }
     let speed = if job.speed > 0.0 { job.speed } else { 1.0 };
     let mut caps = vec![];
@@ -697,8 +698,8 @@ pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize,
     std::thread::spawn(move || {
         let r = (|| -> Result<Vec<Caption>, String> {
             fetch(&data_dir, quality, &tx)?;
-            let whisper = find_whisper(&data_dir).ok_or("The speech recognition program is missing")?;
-            let model = find_model(&data_dir, quality).ok_or("The speech model is missing")?;
+            let whisper = find_whisper(&data_dir).ok_or(tt("The speech recognition program is missing"))?;
+            let model = find_model(&data_dir, quality).ok_or(tt("The speech model is missing"))?;
             let vad = find_vad(&data_dir);
             // íslenska líkanið kann bara íslensku
             let lang = if quality == ICELANDIC { "is" } else { LANGUAGES[language.min(LANGUAGES.len() - 1)].1 };
@@ -708,7 +709,7 @@ pub fn start(jobs: Vec<Job>, data_dir: PathBuf, quality: usize, language: usize,
             let mut done = 0.0;
             let mut all = vec![];
             for (i, j) in jobs.iter().enumerate() {
-                let _ = tx.send(CapMsg::Status(format!("Listening… ({} of {})", i + 1, jobs.len())));
+                let _ = tx.send(CapMsg::Status(crate::tf!("Hlusta… ({} af {})", "Listening… ({} of {})", i + 1, jobs.len())));
                 let _ = tx.send(CapMsg::Progress((done / total) as f32));
                 all.extend(transcribe(j, &whisper, &model, lang, vad.as_deref(), &work, i)?);
                 done += j.src_len;

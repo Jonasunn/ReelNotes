@@ -12,5 +12,6 @@ pub mod player;
 pub mod raster;
 pub mod theme;
 pub mod timeline;
+pub mod tt;
 
 pub use app::App as Editor;

@@ -1,6 +1,7 @@
 //! The project: media, tracks and clips, plus the editing rules.
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use crate::cutline::tt::tt;
 
 /// Smallest clip length (one frame at 30 fps).
 pub const MIN_CLIP: f64 = 1.0 / 30.0;
@@ -57,12 +58,12 @@ pub enum TrackKind {
 impl TrackKind {
     pub fn label(self) -> &'static str {
         match self {
-            TrackKind::Main => "Main",
-            TrackKind::Overlay => "Overlay",
-            TrackKind::Text => "Text",
-            TrackKind::Sticker => "Sticker",
-            TrackKind::Effect => "Effect",
-            TrackKind::Audio => "Audio",
+            TrackKind::Main => tt("Main"),
+            TrackKind::Overlay => tt("Overlay"),
+            TrackKind::Text => tt("Text"),
+            TrackKind::Sticker => tt("Sticker"),
+            TrackKind::Effect => tt("Effect"),
+            TrackKind::Audio => tt("Audio"),
         }
     }
     pub fn is_visual_media(self) -> bool {
@@ -151,12 +152,12 @@ impl FilterKind {
         [FilterKind::Vivid, FilterKind::Warm, FilterKind::Cool, FilterKind::Mono, FilterKind::Fade, FilterKind::Noir];
     pub fn name(self) -> &'static str {
         match self {
-            FilterKind::Vivid => "Vivid",
-            FilterKind::Warm => "Warm",
-            FilterKind::Cool => "Cool",
-            FilterKind::Mono => "Mono",
-            FilterKind::Fade => "Fade",
-            FilterKind::Noir => "Noir",
+            FilterKind::Vivid => tt("Vivid"),
+            FilterKind::Warm => tt("Warm"),
+            FilterKind::Cool => tt("Cool"),
+            FilterKind::Mono => tt("Mono"),
+            FilterKind::Fade => tt("Fade"),
+            FilterKind::Noir => tt("Noir"),
         }
     }
     pub fn adjust(self) -> Adjust {
@@ -188,8 +189,8 @@ pub enum TransitionKind {
 impl TransitionKind {
     pub fn name(self) -> &'static str {
         match self {
-            TransitionKind::Dissolve => "Dissolve",
-            TransitionKind::BlackFade => "Black fade",
+            TransitionKind::Dissolve => tt("Dissolve"),
+            TransitionKind::BlackFade => tt("Black fade"),
         }
     }
 }
@@ -221,12 +222,12 @@ impl StickerShape {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            StickerShape::Heart => "Heart",
-            StickerShape::Star => "Star",
-            StickerShape::Circle => "Dot",
-            StickerShape::Arrow => "Arrow",
-            StickerShape::Sparkle => "Sparkle",
-            StickerShape::Burst => "Burst",
+            StickerShape::Heart => tt("Heart"),
+            StickerShape::Star => tt("Star"),
+            StickerShape::Circle => tt("Dot"),
+            StickerShape::Arrow => tt("Arrow"),
+            StickerShape::Sparkle => tt("Sparkle"),
+            StickerShape::Burst => tt("Burst"),
         }
     }
 }
@@ -242,9 +243,9 @@ impl EffectKind {
     pub const ALL: [EffectKind; 3] = [EffectKind::Vignette, EffectKind::Flash, EffectKind::Mono];
     pub fn name(self) -> &'static str {
         match self {
-            EffectKind::Vignette => "Vignette",
-            EffectKind::Flash => "Flash",
-            EffectKind::Mono => "Black & white",
+            EffectKind::Vignette => tt("Vignette"),
+            EffectKind::Flash => tt("Flash"),
+            EffectKind::Mono => tt("Black & white"),
         }
     }
 }
@@ -297,7 +298,7 @@ pub fn default_highlight_color() -> [u8; 4] {
 impl Default for TextStyle {
     fn default() -> Self {
         TextStyle {
-            text: "Default text".into(),
+            text: tt("Default text").into(),
             size: 15,
             color: [255, 255, 255, 255],
             bold: false,

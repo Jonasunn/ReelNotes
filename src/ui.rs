@@ -319,30 +319,64 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
     }
 }
 
-/// Flipar efst í miðjunni: „Rýna“ og „Klippa“.
+/// Útlit flipa eins og í PhotoCraft / VectorCraft: lágir, ferkantaðir flipar; sá virki er ljósari
+/// (sami litur og flöturinn undir honum) með mjórri áherslulínu efst, hinir eru bara texti.
+const TAB_H: f32 = 28.0;
+const TAB_FONT: f32 = 12.5;
+const TAB_MAX_W: f32 = 230.0;
+
+/// Einn flipi. Skilar (smellt, loka) – loka = smellt á × eða miðhnapp (ef flipanum má loka).
+fn doc_tab(ui: &mut egui::Ui, id: egui::Id, label: &str, tip: &str, on: bool, closable: bool) -> (bool, bool) {
+    let font = FontId::proportional(TAB_FONT);
+    let close_w = if closable { 20.0 } else { 0.0 };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), font.clone(), Color32::WHITE);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(TAB_MAX_W - 24.0 - close_w);
+    let g = ui.painter().layout_job(job);
+    let size = Vec2::new(g.size().x + 24.0 + close_w, TAB_H);
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    let close_r = Rect::from_center_size(Pos2::new(r.right() - 14.0, r.center().y), Vec2::splat(16.0));
+    let close_resp = if closable { Some(ui.interact(close_r, id.with("x"), Sense::click())) } else { None };
+    let hot = resp.hovered() || close_resp.as_ref().map(|c| c.hovered()).unwrap_or(false);
+    let p = ui.painter();
+    if on {
+        p.rect_filled(r, CornerRadius::ZERO, PANEL);
+        p.line_segment([r.left_top() + Vec2::new(0.0, 1.0), r.right_top() + Vec2::new(0.0, 1.0)], Line::new(2.0_f32, ACCENT));
+    } else if hot {
+        p.rect_filled(r, CornerRadius::ZERO, PANEL_2.linear_multiply(0.7));
+    }
+    let col = if on { Color32::WHITE } else if hot { Color32::from_gray(210) } else { TEXT_DIM };
+    p.galley_with_override_text_color(Pos2::new(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, col);
+    let mut close = false;
+    if let Some(c) = &close_resp {
+        // × sést dauft á öllum flipum, skýrt þegar músin er yfir því
+        if c.hovered() {
+            p.rect_filled(close_r, CornerRadius::same(3), Color32::from_white_alpha(28));
+        }
+        let xc = if c.hovered() { Color32::WHITE } else if on || hot { Color32::from_gray(170) } else { Color32::from_gray(110) };
+        let k = close_r.center();
+        p.line_segment([k + Vec2::new(-3.5, -3.5), k + Vec2::new(3.5, 3.5)], Line::new(1.2_f32, xc));
+        p.line_segment([k + Vec2::new(-3.5, 3.5), k + Vec2::new(3.5, -3.5)], Line::new(1.2_f32, xc));
+        close = c.clicked() || resp.middle_clicked();
+    }
+    let clicked = resp.on_hover_text(tip).clicked() && !close;
+    (clicked, close)
+}
+
+/// Flipar efst í miðjunni: „Rýna“ og „Klippa“, í útliti PhotoCraft / VectorCraft.
 fn ui_tabs(app: &mut RynirApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().item_spacing.x = 1.0;
+        let on = app.main_tab == MainTab::Review;
+        let (clicked, _) = doc_tab(ui, ui.id().with("tab_review"), t("▶  Rýna", "▶  Review"), t("Skoða myndbönd og skrifa athugasemdir (Ctrl+1)", "Watch videos and write notes (Ctrl+1)"), on, false);
+        if clicked {
+            app.set_tab(MainTab::Review);
+        }
         let n = app.edit_clip_count();
         let edit_label = if n > 0 { tf!("✂  Klippa ({n})", "✂  Edit ({n})") } else { t("✂  Klippa", "✂  Edit").to_string() };
-        let tabs = [
-            (MainTab::Review, t("▶  Rýna", "▶  Review").to_string(), t("Skoða myndbönd og skrifa athugasemdir (Ctrl+1)", "Watch videos and write notes (Ctrl+1)")),
-            (MainTab::Edit, edit_label, t("Setja klippur saman og flytja út (Ctrl+2)", "Put clips together and render them (Ctrl+2)")),
-        ];
-        for (tab, label, tip) in tabs {
-            let on = app.main_tab == tab;
-            let g = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.0), Color32::WHITE);
-            let size = Vec2::new(g.size().x + 28.0, 30.0);
-            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-            let fill = if on { VIEWER_BG } else if resp.hovered() { PANEL_2 } else { BG };
-            ui.painter().rect_filled(r, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, fill);
-            if on {
-                ui.painter().line_segment([r.left_top() + Vec2::new(4.0, 0.5), r.right_top() + Vec2::new(-4.0, 0.5)], Line::new(2.0_f32, ACCENT));
-            }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), if on { Color32::WHITE } else { TEXT_DIM });
-            if resp.on_hover_text(tip).clicked() {
-                app.set_tab(tab);
-            }
+        let on = app.main_tab == MainTab::Edit;
+        let (clicked, _) = doc_tab(ui, ui.id().with("tab_edit"), &edit_label, t("Setja klippur saman og flytja út (Ctrl+2)", "Put clips together and render them (Ctrl+2)"), on, false);
+        if clicked {
+            app.set_tab(MainTab::Edit);
         }
     });
 }

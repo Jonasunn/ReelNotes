@@ -6,6 +6,7 @@ use crate::cutline::raster;
 use crate::cutline::theme;
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Shape, Stroke, StrokeKind};
 use std::sync::Arc;
+use crate::cutline::tt::tt;
 
 const HEADER_W: f32 = 96.0;
 const RULER_H: f32 = 26.0;
@@ -122,58 +123,58 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
     let sel = app.selected.and_then(|s| app.project.clip(s).cloned());
     let sel_media = sel.as_ref().and_then(|c| c.media_id()).and_then(|m| app.project.media(m)).map(|m| m.kind);
     let has_sel = sel.is_some();
-    if tool_button(&mut tb, "undo", "Undo (Ctrl+Z)", !app.undo.is_empty(), false) {
+    if tool_button(&mut tb, "undo", tt("Undo (Ctrl+Z)"), !app.undo.is_empty(), false) {
         app.do_undo();
     }
-    if tool_button(&mut tb, "redo", "Redo (Ctrl+Shift+Z)", !app.redo.is_empty(), false) {
+    if tool_button(&mut tb, "redo", tt("Redo (Ctrl+Shift+Z)"), !app.redo.is_empty(), false) {
         app.do_redo();
     }
     tb.add_space(4.0);
     let (r, _) = tb.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
     tb.painter().rect_filled(r, 0.0, theme::LINE);
     tb.add_space(4.0);
-    if tool_button(&mut tb, "split", "Split (Ctrl+B)", true, false) {
+    if tool_button(&mut tb, "split", tt("Split (Ctrl+B)"), true, false) {
         app.split_at_playhead();
     }
-    if tool_button(&mut tb, "delete", "Delete (Del)", has_sel, false) {
+    if tool_button(&mut tb, "delete", tt("Delete (Del)"), has_sel, false) {
         app.delete_selected();
     }
-    if tool_button(&mut tb, "freeze", "Freeze frame", sel_media == Some(MediaKind::Video) || app.project.tracks[0].clips.iter().any(|c| c.contains(app.playhead)), false) {
+    if tool_button(&mut tb, "freeze", tt("Freeze frame"), sel_media == Some(MediaKind::Video) || app.project.tracks[0].clips.iter().any(|c| c.contains(app.playhead)), false) {
         app.freeze_selected();
     }
     let can_rev = sel_media == Some(MediaKind::Video) && sel.as_ref().map(|c| c.freeze.is_none()).unwrap_or(false) || sel_media == Some(MediaKind::Audio);
-    if tool_button(&mut tb, "reverse", "Reverse", can_rev, sel.as_ref().map(|c| c.reverse).unwrap_or(false)) {
+    if tool_button(&mut tb, "reverse", tt("Reverse"), can_rev, sel.as_ref().map(|c| c.reverse).unwrap_or(false)) {
         app.modify_selected(|c| c.reverse = !c.reverse);
     }
     let visual = sel.as_ref().map(|c| !matches!(c.content, Content::Effect { .. }) && sel_media != Some(MediaKind::Audio)).unwrap_or(false);
-    if tool_button(&mut tb, "mirror", "Mirror", visual, sel.as_ref().map(|c| c.tf.mirror).unwrap_or(false)) {
+    if tool_button(&mut tb, "mirror", tt("Mirror"), visual, sel.as_ref().map(|c| c.tf.mirror).unwrap_or(false)) {
         app.modify_selected(|c| c.tf.mirror = !c.tf.mirror);
     }
-    if tool_button(&mut tb, "rotate", "Rotate 90°", visual, false) {
+    if tool_button(&mut tb, "rotate", tt("Rotate 90°"), visual, false) {
         app.modify_selected(|c| c.tf.rotation = ((c.tf.rotation + 90.0 + 180.0).rem_euclid(360.0)) - 180.0);
     }
     // right side
     let mut right = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(10.0, 5.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-    if tool_button(&mut right, "fit", "Fit timeline to window", true, false) {
+    if tool_button(&mut right, "fit", tt("Fit timeline to window"), true, false) {
         let w = (bar.width() - HEADER_W - 60.0).max(100.0);
         app.zoom = (w / app.project.duration().max(1.0) as f32).clamp(2.0, 600.0);
         app.scroll_x = 0.0;
     }
-    if tool_button(&mut right, "zoom_in", "Zoom in (Ctrl+=)", true, false) {
+    if tool_button(&mut right, "zoom_in", tt("Zoom in (Ctrl+=)"), true, false) {
         app.zoom = (app.zoom * 1.25).min(600.0);
     }
     let mut lz = app.zoom.ln();
     right.add(egui::Slider::new(&mut lz, 2f32.ln()..=600f32.ln()).show_value(false));
     app.zoom = lz.exp();
-    if tool_button(&mut right, "zoom_out", "Zoom out (Ctrl+-)", true, false) {
+    if tool_button(&mut right, "zoom_out", tt("Zoom out (Ctrl+-)"), true, false) {
         app.zoom = (app.zoom / 1.25).max(2.0);
     }
     right.add_space(6.0);
-    if tool_button(&mut right, "snap", if app.snapping { "Auto snapping: on" } else { "Auto snapping: off" }, true, app.snapping) {
+    if tool_button(&mut right, "snap", if app.snapping { tt("Auto snapping: on") } else { tt("Auto snapping: off") }, true, app.snapping) {
         app.snapping = !app.snapping;
     }
     let mag = app.project.main_magnet;
-    if tool_button(&mut right, "magnet", if mag { "Main track magnet: on" } else { "Main track magnet: off" }, true, mag) {
+    if tool_button(&mut right, "magnet", if mag { tt("Main track magnet: on") } else { tt("Main track magnet: off") }, true, mag) {
         app.checkpoint();
         app.project.main_magnet = !mag;
         app.project.pack_main();
@@ -337,7 +338,7 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
         }
         if tr.kind == TrackKind::Main && tr.clips.is_empty() {
-            lp.text(r.center(), egui::Align2::CENTER_CENTER, "Drag media here to start creating", egui::FontId::proportional(12.0), theme::TEXT_FAINT);
+            lp.text(r.center(), egui::Align2::CENTER_CENTER, tt("Drag media here to start creating"), egui::FontId::proportional(12.0), theme::TEXT_FAINT);
             lp.rect_stroke(r.shrink2(vec2(8.0, 4.0)), 6.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
         }
     }
@@ -698,7 +699,7 @@ fn draw_header(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, ti:
         };
         let col = if resp.hovered() { Color32::WHITE } else { theme::TEXT_DIM };
         icons::draw(p, br.shrink(4.0), icon, col);
-        if resp.on_hover_text(if name == "eye" { "Hide track" } else { "Mute track" }).clicked() {
+        if resp.on_hover_text(if name == "eye" { tt("Hide track") } else { tt("Mute track") }).clicked() {
             app.checkpoint();
             let t = &mut app.project.tracks[ti];
             if name == "eye" {
@@ -714,7 +715,7 @@ fn draw_header(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, ti:
         let cr = Rect::from_min_max(pos2(r.right() - 26.0, r.top() + 6.0), pos2(r.right() - 2.0, r.bottom() - 6.0));
         if r.width() > 60.0 {
             p.rect_filled(cr, 3.0, theme::CARD);
-            p.text(cr.center(), egui::Align2::CENTER_CENTER, "Cover", egui::FontId::proportional(8.0), theme::TEXT_DIM);
+            p.text(cr.center(), egui::Align2::CENTER_CENTER, tt("Cover"), egui::FontId::proportional(8.0), theme::TEXT_DIM);
         }
     }
 }
@@ -802,17 +803,17 @@ fn draw_clip(app: &mut App, ctx: &egui::Context, p: &egui::Painter, r: Rect, kin
         badges.push(format!("{:.1}x", c.speed));
     }
     if c.reverse {
-        badges.push("Reversed".into());
+        badges.push(tt("Reversed").into());
     }
     if c.freeze.is_some() {
-        badges.push("Freeze".into());
-        label = "Freeze frame".into();
+        badges.push(tt("Freeze").into());
+        label = tt("Freeze frame").into();
     }
     if c.muted && media.as_ref().map(|m| m.has_audio).unwrap_or(false) {
-        badges.push("Muted".into());
+        badges.push(tt("Muted").into());
     }
     if c.filter.is_some() || !c.adjust.is_neutral() {
-        badges.push(c.filter.map(|f| f.kind.name().to_string()).unwrap_or("Adjusted".into()));
+        badges.push(c.filter.map(|f| f.kind.name().to_string()).unwrap_or(tt("Adjusted").into()));
     }
     let dur = format!("{:.1}s", c.dur);
     let text = if badges.is_empty() { format!("{label}  {dur}") } else { format!("{}  {label}  {dur}", badges.join(" · ")) };

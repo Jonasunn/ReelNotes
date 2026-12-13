@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
+use crate::cutline::tt::tt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LeftTab {
@@ -38,14 +39,14 @@ impl LeftTab {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            LeftTab::Media => "Media",
-            LeftTab::Audio => "Audio",
-            LeftTab::Text => "Text",
-            LeftTab::Stickers => "Stickers",
-            LeftTab::Effects => "Effects",
-            LeftTab::Transitions => "Transition",
-            LeftTab::Filters => "Filters",
-            LeftTab::Adjustment => "Adjust",
+            LeftTab::Media => tt("Media"),
+            LeftTab::Audio => tt("Audio"),
+            LeftTab::Text => tt("Text"),
+            LeftTab::Stickers => tt("Stickers"),
+            LeftTab::Effects => tt("Effects"),
+            LeftTab::Transitions => tt("Transition"),
+            LeftTab::Filters => tt("Filters"),
+            LeftTab::Adjustment => tt("Adjust"),
         }
     }
 }
@@ -220,7 +221,7 @@ impl App {
             .map(|h| PathBuf::from(h).join("Videos"))
             .unwrap_or_else(|_| std::env::temp_dir());
         let mut app = App {
-            project: Project::new("Untitled project"),
+            project: Project::new(tt("Untitled project")),
             project_path: None,
             undo: vec![],
             redo: vec![],
@@ -262,7 +263,7 @@ impl App {
             audio: AudioEngine::new(),
             export: ExportUi {
                 open: false,
-                settings: ExportSettings { name: "Untitled project".into(), folder: videos, resolution: 1080, fps: 30, hevc: false, mov: false, quality: 1 },
+                settings: ExportSettings { name: tt("Untitled project").into(), folder: videos, resolution: 1080, fps: 30, hevc: false, mov: false, quality: 1 },
                 running: None,
                 progress: 0.0,
                 result: None,
@@ -346,18 +347,18 @@ impl App {
         let mut choice = None;
         egui::Modal::new(egui::Id::new("cl_confirm_save")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.heading("Save the edit?");
+            ui.heading(tt("Save the edit?"));
             ui.add_space(4.0);
             ui.label(format!("\"{}\" has changes that haven't been saved to a project file.", self.project_label()));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(egui::RichText::new("Save").color(Color32::WHITE)).fill(theme::ACCENT)).clicked() {
+                if ui.add(egui::Button::new(egui::RichText::new(tt("Save")).color(Color32::WHITE)).fill(theme::ACCENT)).clicked() {
                     choice = Some(0);
                 }
-                if ui.button("Don't save").clicked() {
+                if ui.button(tt("Don't save")).clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tt("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     choice = Some(2);
                 }
             });
@@ -431,7 +432,7 @@ impl App {
     pub fn start_captions(&mut self) {
         let jobs = self.caption_jobs();
         if jobs.is_empty() {
-            self.captions.error = Some("There's no clip with sound on the timeline. Add a video first.".into());
+            self.captions.error = Some(tt("There's no clip with sound on the timeline. Add a video first.").into());
             return;
         }
         if media::tool("ffmpeg").is_none() {
@@ -442,7 +443,7 @@ impl App {
         self.captions.save(&self.data_dir);
         self.captions.error = None;
         self.captions.progress = 0.0;
-        self.captions.status = "Starting…".into();
+        self.captions.status = tt("Starting…").into();
         let max_chars = crate::cutline::captions::max_chars_for(self.project.aspect());
         // Orð fyrir orð: fá orð í hverjum texta; annars heilar línur.
         let max_words = if self.captions.look == 1 { self.captions.words_per_caption.max(1) } else { 0 };
@@ -459,7 +460,7 @@ impl App {
                     self.captions.running = None;
                     let n = caps.len();
                     if n == 0 {
-                        self.captions.error = Some("No speech was found.".into());
+                        self.captions.error = Some(tt("No speech was found.").into());
                     } else {
                         self.place_captions(caps);
                         self.toast(format!("{n} captions added – click one to change it"));
@@ -584,7 +585,7 @@ impl App {
         match back {
             Some(p) => self.project = p,
             None => {
-                self.project = Project::new("Untitled project");
+                self.project = Project::new(tt("Untitled project"));
                 self.project_path = None;
                 self.saved_json = None;
             }
@@ -641,7 +642,7 @@ impl App {
 /// A small starting project built from the sample pictures.
 pub fn demo() -> Project {
     {
-        let mut p = Project::new("My first edit");
+        let mut p = Project::new(tt("My first edit"));
         for i in 0..4u8 {
             let id = p.id();
             p.media.push(Media {
@@ -671,7 +672,7 @@ pub fn demo() -> Project {
         }
         let tid = p.id();
         let cid = p.id();
-        let mut t = Clip::new(cid, 0.5, 5.0, Content::Text(TextStyle { text: "Summer trip".into(), size: 22, bold: true, outline: true, ..Default::default() }));
+        let mut t = Clip::new(cid, 0.5, 5.0, Content::Text(TextStyle { text: tt("Summer trip").into(), size: 22, bold: true, outline: true, ..Default::default() }));
         t.tf.y = 0.28;
         p.tracks.push(Track { id: tid, kind: TrackKind::Text, clips: vec![t], muted: false, hidden: false });
         let sid = p.id();
@@ -766,10 +767,10 @@ impl App {
                     self.push_undo(before);
                     self.selected = Some(n);
                 } else {
-                    self.toast("Move the playhead inside the clip to split it");
+                    self.toast(tt("Move the playhead inside the clip to split it"));
                 }
             }
-            None => self.toast("No clip under the playhead to split"),
+            None => self.toast(tt("No clip under the playhead to split")),
         }
     }
     pub fn push_undo(&mut self, before: Project) {
@@ -799,10 +800,10 @@ impl App {
                 self.push_undo(before);
                 self.selected = Some(f);
             } else {
-                self.toast("Freeze works on video clips");
+                self.toast(tt("Freeze works on video clips"));
             }
         } else {
-            self.toast("Put the playhead over a video clip to freeze a frame");
+            self.toast(tt("Put the playhead over a video clip to freeze a frame"));
         }
     }
     pub fn modify_selected(&mut self, f: impl FnOnce(&mut Clip)) {
@@ -820,7 +821,7 @@ impl App {
         if let Some(id) = self.selected {
             if let (Some(c), Some(t)) = (self.project.clip(id), self.project.track_of(id)) {
                 self.clipboard = Some((c.clone(), t.kind));
-                self.toast("Copied");
+                self.toast(tt("Copied"));
             }
         }
     }
@@ -918,7 +919,7 @@ impl App {
         // the join closest to the playhead, or the selected main clip's start
         let main = &self.project.tracks[0].clips;
         if main.len() < 2 {
-            self.toast("Transitions go between two clips on the main track");
+            self.toast(tt("Transitions go between two clips on the main track"));
             return;
         }
         let mut target = None;
@@ -939,7 +940,7 @@ impl App {
         }
         let i = target.unwrap();
         if (main[i - 1].end() - main[i].start).abs() > 1e-3 {
-            self.toast("The two clips need to touch for a transition");
+            self.toast(tt("The two clips need to touch for a transition"));
             return;
         }
         let id = main[i].id;
@@ -960,7 +961,7 @@ impl App {
             exts.extend(media::IMAGE_EXT);
         }
         exts.extend(media::AUDIO_EXT);
-        let picked = rfd::FileDialog::new().set_title("Import media").add_filter("Media", &exts).pick_files();
+        let picked = rfd::FileDialog::new().set_title(tt("Import media")).add_filter(tt("Media"), &exts).pick_files();
         if let Some(files) = picked {
             self.import_paths(files);
         }
@@ -1447,7 +1448,7 @@ impl App {
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                 .or_else(|| self.project.media.iter().filter_map(|m| m.path.as_ref()).find_map(|p| p.parent().map(|d| d.to_path_buf())))
                 .or_else(|| self.default_dir.clone());
-            let mut d = rfd::FileDialog::new().set_title("Save edit project").add_filter("ReelNotes edit project", &[PROJECT_EXT]).set_file_name(format!("{}.{PROJECT_EXT}", self.project_label()));
+            let mut d = rfd::FileDialog::new().set_title(tt("Save edit project")).add_filter(tt("ReelNotes edit project"), &[PROJECT_EXT]).set_file_name(format!("{}.{PROJECT_EXT}", self.project_label()));
             if let Some(dir) = dir.filter(|d| d.is_dir()) {
                 d = d.set_directory(dir);
             }
@@ -1472,7 +1473,7 @@ impl App {
                 m.rel = m.path.as_ref().and_then(|f| relative_path(f, dir));
             }
         }
-        if self.project.name == "Untitled project" {
+        if self.project.name == "Untitled project" || self.project.name == tt("Untitled project") {
             if let Some(s) = p.file_stem() {
                 self.project.name = s.to_string_lossy().to_string();
                 self.export.settings.name = self.project.name.clone();
@@ -1488,11 +1489,11 @@ impl App {
                 self.saved_json = serde_json::to_string(&self.project).ok();
                 self.project_path = Some(p.clone());
                 self.dirty = false;
-                self.toast(format!("Saved: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+                self.toast(crate::tf!("Vistað: {}", "Saved: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
                 true
             }
             Err(e) => {
-                self.toast(format!("Couldn't save: {e}"));
+                self.toast(crate::tf!("Ekki tókst að vista: {e}", "Couldn't save: {e}"));
                 false
             }
         }
@@ -1506,7 +1507,7 @@ impl App {
     /// project, then in the shared folder (Windows and Mac paths both work).
     pub fn open_project_at(&mut self, file: Option<PathBuf>) {
         let file = file.or_else(|| {
-            let mut d = rfd::FileDialog::new().set_title("Open edit project").add_filter("ReelNotes edit project", &[PROJECT_EXT, "cutline"]);
+            let mut d = rfd::FileDialog::new().set_title(tt("Open edit project")).add_filter(tt("ReelNotes edit project"), &[PROJECT_EXT, "cutline"]);
             if let Some(dir) = self.project_path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())).or_else(|| self.default_dir.clone()).filter(|d| d.is_dir()) {
                 d = d.set_directory(dir);
             }
@@ -1557,12 +1558,12 @@ impl App {
                 }
                 self.dirty = false;
                 if missing.is_empty() {
-                    self.toast(format!("Opened \"{}\"", self.project_label()));
+                    self.toast(crate::tf!("Opnaði „{}“", "Opened \"{}\"", self.project_label()));
                 } else {
                     self.toast(format!("{} file(s) weren't found: {}", missing.len(), missing.join(", ")));
                 }
             }
-            Err(e) => self.toast(format!("Couldn't open: {e}")),
+            Err(e) => self.toast(crate::tf!("Ekki tókst að opna: {e}", "Couldn't open: {e}")),
         }
     }
 
@@ -1571,7 +1572,7 @@ impl App {
         self.checkpoint();
         let media = self.project.media.clone();
         let next = self.project.next_id;
-        self.project = Project::new("Untitled project");
+        self.project = Project::new(tt("Untitled project"));
         self.project.media = media;
         self.project.next_id = next;
         self.project_path = None;

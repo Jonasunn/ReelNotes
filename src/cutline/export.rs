@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::mpsc::{channel, Receiver};
+use crate::cutline::tt::tt;
 
 #[derive(Clone)]
 pub struct ExportSettings {
@@ -94,12 +95,12 @@ pub fn expand_word_highlights(p: &Project) -> Project {
 }
 
 pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, String> {
-    let ff = tool("ffmpeg").ok_or("FFmpeg wasn't found on this computer, so the video can't be written.")?;
+    let ff = tool("ffmpeg").ok_or(tt("FFmpeg wasn't found on this computer, so the video can't be written."))?;
     let expanded = expand_word_highlights(p);
     let p = &expanded;
     let total = p.duration();
     if total <= 0.0 {
-        return Err("The timeline is empty.".into());
+        return Err(tt("The timeline is empty.").into());
     }
     let (cw, ch) = canvas_size(p.aspect(), s.resolution);
     let fps = s.fps;
@@ -384,7 +385,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
             }
             _ => {
                 let short: String = err.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-                let _ = tx.send(ExportMsg::Failed(if short.is_empty() { "FFmpeg stopped with an error.".into() } else { short }));
+                let _ = tx.send(ExportMsg::Failed(if short.is_empty() { tt("FFmpeg stopped with an error.").into() } else { short }));
             }
         }
     });

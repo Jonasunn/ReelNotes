@@ -4,6 +4,7 @@ use crate::cutline::export::fit_size;
 use crate::cutline::model::*;
 use crate::cutline::theme;
 use eframe::egui::{self, pos2, vec2, Color32, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Vec2};
+use crate::cutline::tt::tt;
 
 pub fn timecode(t: f64) -> String {
     let t = t.max(0.0);
@@ -139,7 +140,7 @@ pub fn player_panel(app: &mut App, ui: &mut egui::Ui) {
         painter.rect_filled(inner, 0.0, theme::VIEWER);
         // header
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), 36.0));
-        painter.text(head.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, "Player", egui::FontId::proportional(13.0), theme::TEXT);
+        painter.text(head.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, tt("Player"), egui::FontId::proportional(13.0), theme::TEXT);
         painter.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, theme::LINE));
         // controls bar
         let bar = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 40.0), inner.max);
@@ -210,7 +211,7 @@ pub fn player_panel(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         if layers.is_empty() && app.project.duration() <= 0.0 {
-            painter.text(canvas.center(), egui::Align2::CENTER_CENTER, "Add media to the timeline to start editing", egui::FontId::proportional(14.0), theme::TEXT_FAINT);
+            painter.text(canvas.center(), egui::Align2::CENTER_CENTER, tt("Add media to the timeline to start editing"), egui::FontId::proportional(14.0), theme::TEXT_FAINT);
         }
         // Maskaflipinn er opinn: smellir í myndinni teikna maskann í stað þess að færa hana.
         let mask_target = if app.playing { None } else { app.mask_edit.filter(|id| app.selected == Some(*id)).and_then(|id| quads.iter().find(|(i, ..)| *i == id).copied()) };
@@ -350,14 +351,14 @@ pub fn player_panel(app: &mut App, ui: &mut egui::Ui) {
         painter.text(pos2(galley_x, bar.center().y), egui::Align2::LEFT_CENTER, &tc, egui::FontId::monospace(12.0), theme::ACCENT);
         painter.text(pos2(galley_x + 96.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("/ {}", timecode(total)), egui::FontId::monospace(12.0), theme::TEXT_FAINT);
         let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(10.0, 6.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let fs = if app.full_preview { "Exit full screen" } else { "Full screen" };
+        let fs = if app.full_preview { tt("Exit full screen") } else { tt("Full screen") };
         if bar_ui.add(egui::Button::new(RichText::new("⛶").size(15.0)).frame(false)).on_hover_text(fs).clicked() {
             app.full_preview = !app.full_preview;
         }
-        let ratio_label = RATIOS[app.project.ratio].0;
-        egui::ComboBox::from_id_salt("ratio").width(88.0).selected_text(format!("Ratio {ratio_label}")).show_ui(&mut bar_ui, |ui| {
+        let ratio_label = tt(RATIOS[app.project.ratio].0);
+        egui::ComboBox::from_id_salt("ratio").width(88.0).selected_text(crate::tf!("Snið {ratio_label}", "Ratio {ratio_label}")).show_ui(&mut bar_ui, |ui| {
             for (i, (name, _)) in RATIOS.iter().enumerate() {
-                if ui.selectable_label(app.project.ratio == i, *name).clicked() && app.project.ratio != i {
+                if ui.selectable_label(app.project.ratio == i, tt(name)).clicked() && app.project.ratio != i {
                     app.checkpoint();
                     app.project.ratio = i;
                     app.item_tex.clear();
@@ -375,7 +376,7 @@ pub fn player_panel(app: &mut App, ui: &mut egui::Ui) {
             let c = pb.center();
             painter.add(Shape::convex_polygon(vec![c + vec2(-5.0, -8.0), c + vec2(8.0, 0.0), c + vec2(-5.0, 8.0)], col, Stroke::NONE));
         }
-        if presp.on_hover_text("Play / pause (Space)").clicked() {
+        if presp.on_hover_text(tt("Play / pause (Space)")).clicked() {
             app.toggle_play();
         }
         if app.full_preview {
