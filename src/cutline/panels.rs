@@ -747,16 +747,47 @@ fn project_details(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(tt("Ratio")).size(12.0).color(theme::TEXT_DIM)));
         let cur = app.project.ratio;
-        egui::ComboBox::from_id_salt("ratio2").selected_text(tt(RATIOS[cur].0)).show_ui(ui, |ui| {
+        let custom = app.project.custom_size.is_some();
+        let shown = if custom { tt("Custom size") } else { tt(RATIOS[cur].0) };
+        egui::ComboBox::from_id_salt("ratio2").height(420.0).selected_text(shown).show_ui(ui, |ui| {
             for (i, (n, _)) in RATIOS.iter().enumerate() {
-                if ui.selectable_label(cur == i, tt(n)).clicked() && cur != i {
+                if ui.selectable_label(!custom && cur == i, tt(n)).clicked() && (custom || cur != i) {
                     app.checkpoint();
                     app.project.ratio = i;
+                    app.project.custom_size = None;
                     app.item_tex.clear();
                 }
             }
+            if ui.selectable_label(custom, tt("Custom size…")).clicked() && !custom {
+                app.checkpoint();
+                // byrjað á núverandi stærð, námundað að 8 dílum (t.d. 1920 × 1080)
+                let (w, h) = crate::cutline::export::canvas_size(app.project.aspect(), 1080);
+                let r8 = |v: u32| ((v + 4) / 8 * 8).max(16);
+                app.project.custom_size = Some([r8(w), r8(h)]);
+                app.item_tex.clear();
+            }
         });
     });
+    // Eigin stærð: breidd × hæð í dílum
+    if let Some([w0, h0]) = app.project.custom_size {
+        let (mut w, mut h) = (w0, h0);
+        ui.horizontal(|ui| {
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(tt("Size")).size(12.0).color(theme::TEXT_DIM)));
+            ui.add(egui::DragValue::new(&mut w).range(16..=8192).speed(2.0));
+            ui.label(RichText::new("×").color(theme::TEXT_DIM));
+            ui.add(egui::DragValue::new(&mut h).range(16..=8192).speed(2.0).suffix(" px"));
+        })
+        .response
+        .on_hover_text(tt("Width × height of the video in pixels"));
+        if (w, h) != (w0, h0) {
+            app.begin_gesture();
+            app.project.custom_size = Some([w, h]);
+            app.item_tex.clear();
+        }
+        if !ui.ctx().input(|i| i.pointer.any_down()) && !ui.ctx().wants_keyboard_input() {
+            app.end_gesture();
+        }
+    }
     ui.horizontal(|ui| {
         ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(tt("Background")).size(12.0).color(theme::TEXT_DIM)));
         let mut c = app.project.background;
@@ -1116,7 +1147,12 @@ fn captions_tab(app: &mut App, ui: &mut egui::Ui) {
         if app.captions.look == 1 {
             ui.horizontal(|ui| {
                 ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new(tt("Words")).size(12.0).color(theme::TEXT_DIM)));
-                ui.add(egui::Slider::new(&mut app.captions.words_per_caption, 1..=6).suffix(tt(" per caption")));
+                ui.add(egui::Slider::new(&mut app.captions.words_per_caption, 1..=6).show_value(false));
+            });
+            // talan undir stikunni (komst ekki fyrir við hliðina á henni)
+            ui.horizontal(|ui| {
+                ui.add_space(78.0);
+                ui.add(egui::DragValue::new(&mut app.captions.words_per_caption).range(1..=6).suffix(tt(" per caption")));
             });
             ui.label(RichText::new(tt("Short captions in CAPITALS; a coloured box moves under each word as it is said.")).size(11.0).color(theme::TEXT_FAINT));
         }
@@ -1265,6 +1301,7 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
         .default_width(440.0)
         .show(ctx, |ui| {
             let running = app.export.running.is_some();
+            let custom_size = app.project.custom_size;
             ui.add_enabled_ui(!running, |ui| {
                 let s = &mut app.export.settings;
                 egui::Grid::new("exp").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
@@ -1284,11 +1321,15 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
                     });
                     ui.end_row();
                     ui.label(RichText::new(tt("Resolution")).color(theme::TEXT_DIM));
-                    egui::ComboBox::from_id_salt("res").selected_text(res_name(s.resolution)).show_ui(ui, |ui| {
-                        for r in [480, 720, 1080, 1440, 2160] {
-                            ui.selectable_value(&mut s.resolution, r, res_name(r));
-                        }
-                    });
+                    if let Some([w, h]) = custom_size {
+                        ui.label(crate::tf!("{w} × {h} px (eigin stærð)", "{w} × {h} px (custom size)"));
+                    } else {
+                        egui::ComboBox::from_id_salt("res").selected_text(res_name(s.resolution)).show_ui(ui, |ui| {
+                            for r in [480, 720, 1080, 1440, 2160] {
+                                ui.selectable_value(&mut s.resolution, r, res_name(r));
+                            }
+                        });
+                    }
                     ui.end_row();
                     ui.label(RichText::new(tt("Bit rate")).color(theme::TEXT_DIM));
                     egui::ComboBox::from_id_salt("q").selected_text(tt(["Lower", "Recommended", "Higher"][s.quality as usize])).show_ui(ui, |ui| {
@@ -1319,7 +1360,7 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
                 });
             });
             ui.add_space(8.0);
-            let (w, h) = crate::cutline::export::canvas_size(app.project.aspect(), app.export.settings.resolution);
+            let (w, h) = crate::cutline::export::output_size(&app.project, app.export.settings.resolution);
             ui.label(RichText::new(format!("{w}×{h} · {}", timecode(app.project.duration()))).size(11.0).color(theme::TEXT_FAINT));
             if !app.ffmpeg_ok {
                 ui.label(RichText::new(tt("FFmpeg isn't installed on this computer, so videos can't be written.")).color(theme::DANGER));

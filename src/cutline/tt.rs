@@ -303,6 +303,10 @@ fn is(en: &str) -> Option<&'static str> {
         "Muted" => "Þaggað",
         "Adjusted" => "Litum breytt",
         "Original" => "Upprunalegt",
+        "Custom size" => "Eigin stærð",
+        "Custom size…" => "Eigin stærð…",
+        "Size" => "Stærð",
+        "Width × height of the video in pixels" => "Breidd × hæð myndbandsins í dílum",
         _ => return None,
     })
 }

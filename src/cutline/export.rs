@@ -37,6 +37,15 @@ pub fn canvas_size(aspect: f32, short: u32) -> (u32, u32) {
     }
 }
 
+/// Size of the exported video: the project's own size if it has one, otherwise the shape at
+/// this resolution (short side in pixels).
+pub fn output_size(p: &Project, short: u32) -> (u32, u32) {
+    match p.custom_size.filter(|[w, h]| *w > 0 && *h > 0) {
+        Some([w, h]) => (even(w as f32), even(h as f32)),
+        None => canvas_size(p.aspect(), short),
+    }
+}
+
 /// Picture size of a media clip at scale 1 (fit inside the canvas).
 pub fn fit_size(src_w: f32, src_h: f32, cw: f32, ch: f32) -> (f32, f32) {
     let s = (cw / src_w).min(ch / src_h);
@@ -102,7 +111,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     if total <= 0.0 {
         return Err(tt("The timeline is empty.").into());
     }
-    let (cw, ch) = canvas_size(p.aspect(), s.resolution);
+    let (cw, ch) = output_size(p, s.resolution);
     let fps = s.fps;
     let tmp = std::env::temp_dir().join(format!("cutline_export_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
@@ -395,4 +404,26 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
 fn sanitize(s: &str) -> String {
     let t: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
     if t.trim().is_empty() { "video".into() } else { t.trim().to_string() }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn custom_size_is_used_for_export_and_shape() {
+        let mut p = Project::new("x");
+        assert_eq!(output_size(&p, 1080), canvas_size(p.aspect(), 1080));
+        p.custom_size = Some([1080, 1350]);
+        assert_eq!(output_size(&p, 1080), (1080, 1350));
+        assert!((p.aspect() - 0.8).abs() < 1e-6);
+        // odd numbers are made even (video encoders need that)
+        p.custom_size = Some([1001, 777]);
+        assert_eq!(output_size(&p, 1080), (1002, 778));
+        // older project files without the field still open
+        let mut v = serde_json::to_value(Project::new("old")).unwrap();
+        v.as_object_mut().unwrap().remove("custom_size");
+        let back: Project = serde_json::from_value(v).unwrap();
+        assert_eq!(back.custom_size, None);
+    }
 }

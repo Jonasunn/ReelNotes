@@ -355,12 +355,17 @@ pub fn player_panel(app: &mut App, ui: &mut egui::Ui) {
         if bar_ui.add(egui::Button::new(RichText::new("⛶").size(15.0)).frame(false)).on_hover_text(fs).clicked() {
             app.full_preview = !app.full_preview;
         }
-        let ratio_label = tt(RATIOS[app.project.ratio].0);
-        egui::ComboBox::from_id_salt("ratio").width(88.0).selected_text(crate::tf!("Snið {ratio_label}", "Ratio {ratio_label}")).show_ui(&mut bar_ui, |ui| {
+        let ratio_label = match app.project.custom_size {
+            Some([w, h]) => format!("{w}×{h}"),
+            None => tt(RATIOS[app.project.ratio].0).to_string(),
+        };
+        egui::ComboBox::from_id_salt("ratio").width(88.0).height(420.0).selected_text(crate::tf!("Snið {ratio_label}", "Ratio {ratio_label}")).show_ui(&mut bar_ui, |ui| {
             for (i, (name, _)) in RATIOS.iter().enumerate() {
-                if ui.selectable_label(app.project.ratio == i, tt(name)).clicked() && app.project.ratio != i {
+                let custom = app.project.custom_size.is_some();
+                if ui.selectable_label(!custom && app.project.ratio == i, tt(name)).clicked() && (custom || app.project.ratio != i) {
                     app.checkpoint();
                     app.project.ratio = i;
+                    app.project.custom_size = None;
                     app.item_tex.clear();
                 }
             }

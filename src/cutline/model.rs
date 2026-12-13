@@ -584,6 +584,9 @@ pub struct Project {
     pub tracks: Vec<Track>,
     pub next_id: u64,
     pub main_magnet: bool,
+    /// Eigin stærð myndar í dílum (breidd, hæð); kemur í stað sniðsins í `ratio` ef valin.
+    #[serde(default)]
+    pub custom_size: Option<[u32; 2]>,
 }
 
 impl Project {
@@ -596,6 +599,7 @@ impl Project {
             tracks: vec![Track { id: 1, kind: TrackKind::Main, clips: vec![], muted: false, hidden: false }],
             next_id: 2,
             main_magnet: true,
+            custom_size: None,
         }
     }
     pub fn id(&mut self) -> u64 {
@@ -610,6 +614,9 @@ impl Project {
     }
     /// Width / height of the canvas.
     pub fn aspect(&self) -> f32 {
+        if let Some([w, h]) = self.custom_size.filter(|[w, h]| *w > 0 && *h > 0) {
+            return w as f32 / h as f32;
+        }
         let r = RATIOS[self.ratio.min(RATIOS.len() - 1)].1;
         if r > 0.0 {
             return r;

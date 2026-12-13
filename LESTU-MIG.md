@@ -93,7 +93,9 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    punkti og haltu Alt niðri til að brjóta bogann. **Feather** gerir brúnina mjúka, **Invert**
    snýr maskanum við, og *Rectangle* / *Ellipse* gefa tilbúna lögun til að byrja með. Maskinn
    fylgir klippunni þegar hún er færð, stækkuð eða snúið, og kemur eins út í útflutningi.
-5. **Ratio** undir myndinni velur snið (t.d. 16:9 eða 9:16).
+5. **Snið** undir myndinni velur lögun (t.d. 16:9 eða 9:16). Í *Upplýsingum* (þegar enginn bútur
+   er valinn) → *Snið* → **Eigin stærð…** má slá inn breidd × hæð í dílum; útflutningurinn
+   verður þá nákvæmlega þessi stærð.
    **Sjálfvirkur myndatexti:** *Text → Auto captions* (eða *Menu → Auto captions…*). Veldu
    tungumál (sjálfvirkt, íslenska, enska) og nákvæmni og smelltu á **Create captions**. Hlustað
    er á valda klippu, annars alla tímalínuna, og textinn fer á eigin textarás. Talgreiningin fer

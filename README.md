@@ -87,7 +87,7 @@ Interface in **English** and **Icelandic**.
   at a time in capitals, with a coloured box that moves under each word as it is said (also
   in the exported video). Caption length and size follow the
   picture's shape (16:9, 9:16, 1:1 …).
-- Picture shapes for social media (16:9, 9:16, 1:1, 4:3 …) and export to MP4/MOV with
+- Picture shapes for social media (16:9, 9:16, 1:1, 4:3 …) or a custom size (width × height in pixels) and export to MP4/MOV with
   resolution, frame rate and quality.
 - **Save / Open** edit projects (`.rnedit`, `Ctrl+S` / `Ctrl+O`). Media paths are stored relative
   to the project file, so a project on the shared drive opens on every computer. ReelNotes asks
