@@ -72,7 +72,9 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
 1. Í **Klippa**: **dragðu myndband (eða mynd) úr safninu lengst til vinstri beint á
    tímalínuna** – blátt strik sýnir hvar það lendir; fyrir ofan aðalrásina fer það á
    yfirlagsrás. **Tvísmelltu** á myndband í safninu til að spila það í litlum
-   forskoðunarglugga (með hljóði; *Setja á tímalínuna* þar setur það aftast). Hægrismellur →
+   forskoðunarglugga (með hljóði og hljóðstyrk; ferningurinn neðst í hægra horni myndarinnar
+   eða tvísmellur á hana setur hana á **allan skjáinn**, Esc til baka; *Setja á tímalínuna*
+   þar setur það aftast). Hægrismellur →
    *Setja á tímalínuna* setur það líka aftast. Skrár úr Explorer/Finder má líka draga inn.
 2. Efst í klippiflipanum eru flokkarnir **Audio, Text, Stickers, Effects, Transition,
    Filters, Adjust**: smelltu á hlut eða dragðu hann á tímalínuna.
