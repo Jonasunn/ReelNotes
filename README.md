@@ -22,6 +22,8 @@ Interface in **English** and **Icelandic**.
 - Library that works like Explorer/Finder: folder tree, address bar, back/forward, pinned folders,
   search, paste a path from Explorer/Finder. The tree starts at *This PC* with every drive,
   local and network, so you can go all the way up and across drives.
+- **Audio language and subtitles:** pick the audio track (e.g. Icelandic / English) and text
+  subtitles from the file or a .srt/.ass/.vtt next to it; shown on the picture, also full screen.
 - Frame-accurate player: play, step frame by frame, loop / ping-pong / once, timecode, zoom.
 - Draw on frames: brush, arrow, circle, rectangle, line, text, laser pointer, eraser; colours and
   line widths; undo/redo.
@@ -42,6 +44,7 @@ Interface in **English** and **Icelandic**.
 - Export a change list as HTML with frame pictures.
 - Compress videos with ffmpeg presets.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
+- Select several files with `Ctrl`/`Shift` + click to compress or delete them in one go.
 - New folder (right-click in the list or the folder tree → *New folder…*).
 - Move a video by dragging it onto a folder in the list or the tree (its notes go with it).
   Dragging it out of the window hands it to Explorer/Finder or another app.
@@ -63,8 +66,10 @@ Interface in **English** and **Icelandic**.
   to play it in a small preview window (with sound and volume, a full screen button in the
   corner of the picture, and an *Add to timeline* button). Drop
   files from Explorer/Finder to put them at the end of the timeline.
+- A video's subtitles and extra audio tracks (languages) come onto the timeline as their own
+  layers (named by language) that can be shown/hidden or muted, and follow the video when it moves.
 - Multi-track timeline: main track, overlays, text, stickers, effects and audio. Move, trim,
-  split (`Ctrl+B`), copy/paste, delete, undo/redo, zoom and snapping. A scrollbar under the
+  split (`Ctrl+B`), copy/paste, delete, undo/redo, zoom (`Alt` or `Ctrl` + mouse wheel) and snapping. A scrollbar under the
   timeline moves through long projects, and dragging the playhead or a clip to the edge
   scrolls the timeline along.
 - Per clip: position, scale, rotation, opacity, mirror; volume and fades; speed; colour

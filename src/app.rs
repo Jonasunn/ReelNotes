@@ -147,6 +147,13 @@ pub struct Player {
     pub notes: Vec<Note>,
     /// Hvenær ég skoðaði myndbandið síðast áður en það var opnað núna („NÝTT“).
     pub seen_before: i64,
+    /// Hljóðrásir og textar myndbandsins (lesið í bakgrunni þegar það er opnað).
+    pub tracks: Option<crate::tracks::Tracks>,
+    /// Valin hljóðrás (tungumál); None = sjálfgefin rás skráarinnar.
+    pub audio_track: Option<usize>,
+    /// Valinn texti (sæti í `tracks.subs`) og línurnar hans.
+    pub sub: Option<usize>,
+    pub cues: std::sync::Arc<Vec<crate::tracks::Cue>>,
 }
 
 impl Player {
@@ -194,6 +201,8 @@ pub struct RynirApp {
     pub preview: Option<crate::preview::Preview>,
     /// Skráin sem er valin í safninu meðan klippiflipinn er opinn (einn smellur).
     pub edit_pick: Option<PathBuf>,
+    /// Hvar spilunin var í hverju myndbandi þegar forskoðunarglugganum var lokað.
+    pub preview_pos: HashMap<PathBuf, i64>,
     pub note_to: Vec<String>,
     pub approve_confirm: bool,
     pub last_scan: Instant,
@@ -285,9 +294,25 @@ pub struct RynirApp {
     pub ping_paths: HashMap<String, Option<PathBuf>>,
     /// Myndband sem „Fara í möppu“ í bjöllunni merkir í safninu.
     pub lib_select: Option<PathBuf>,
+    /// Hljóðrásir / textar myndbandsins sem er verið að lesa.
+    pub tracks_rx: Option<Receiver<(PathBuf, crate::tracks::Tracks)>>,
+    pub cues_rx: Option<Receiver<(PathBuf, usize, Result<Vec<crate::tracks::Cue>, String>)>>,
+    /// Síðast valið tungumál hljóðs og texta (notað aftur í næsta myndbandi).
+    pub pref_audio_lang: Option<String>,
+    pub pref_sub_lang: Option<String>,
+    pub sub_error: Option<String>,
     pub lib_select_scroll: bool,
     /// Myndband sem bíður staðfestingar á eyðingu („Eyða…“ í safninu).
     pub delete_confirm: Option<PathBuf>,
+    /// Margar skrár valdar í safninu (Shift = allar á milli, Ctrl = bæta við / taka af).
+    pub lib_multi: Vec<PathBuf>,
+    /// Skráin sem Shift-val miðast við.
+    pub lib_anchor: Option<PathBuf>,
+    /// Röð skránna í listanum (síðasta teikning), fyrir Shift-val.
+    pub lib_order: Vec<PathBuf>,
+    pub lib_order_prev: Vec<PathBuf>,
+    /// Eyða mörgum skrám: beðið eftir staðfestingu.
+    pub delete_many: Option<Vec<PathBuf>>,
     /// Myndbönd sem verið er að færa í bakgrunni (frá, til, niðurstaða, var opið).
     pub move_rx: Vec<Receiver<(PathBuf, PathBuf, Result<(), String>, bool)>>,
     /// „Ný mappa…“: mappan sem nýja mappan fer í, nafnið sem verið er að skrifa og villa.
@@ -403,6 +428,7 @@ impl RynirApp {
             toasts: Vec::new(),
             preview: None,
             edit_pick: None,
+            preview_pos: HashMap::new(),
             note_to: Vec::new(),
             approve_confirm: false,
             last_scan: Instant::now(),
@@ -453,8 +479,19 @@ impl RynirApp {
             lan: None,
             ping_paths: HashMap::new(),
             lib_select: None,
+            tracks_rx: None,
+            cues_rx: None,
+            pref_audio_lang: None,
+            // (prófun: RYNIR_TEST_SUB=is velur íslenskan texta ef hann er til)
+            pref_sub_lang: std::env::var("RYNIR_TEST_SUB").ok(),
+            sub_error: None,
             lib_select_scroll: false,
             delete_confirm: None,
+            lib_multi: Vec::new(),
+            lib_anchor: None,
+            lib_order: Vec::new(),
+            lib_order_prev: Vec::new(),
+            delete_many: None,
             move_rx: Vec::new(),
             new_folder_in: None,
             new_folder_name: String::new(),
@@ -885,6 +922,10 @@ impl RynirApp {
                     review,
                     marked: BTreeSet::new(),
                     notes: Vec::new(),
+                    tracks: None,
+                    audio_track: None,
+                    sub: None,
+                    cues: std::sync::Arc::new(Vec::new()),
                     seen_before: {
                         let key = crate::library::key_for(path, self.shared_root().as_deref());
                         self.settings.last_seen.get(&key).copied().unwrap_or(0)
@@ -892,6 +933,7 @@ impl RynirApp {
                 };
                 p.rebuild();
                 self.player = Some(p);
+                self.load_tracks(path);
                 self.mark_seen();
                 self.approve_confirm = false;
                 self.note_to.clear();
@@ -906,6 +948,89 @@ impl RynirApp {
             Err(e) => {
                 self.player = None;
                 self.open_error = Some(format!("{}\n{}", path.display(), e));
+            }
+        }
+    }
+
+    /// Les hljóðrásir og texta myndbandsins í bakgrunni.
+    fn load_tracks(&mut self, path: &Path) {
+        let Some(tools) = self.tools.clone() else { return };
+        let (tx, rx) = channel();
+        let p = path.to_path_buf();
+        std::thread::spawn(move || {
+            let t = crate::tracks::probe_tracks(&tools, &p);
+            let _ = tx.send((p, t));
+        });
+        self.tracks_rx = Some(rx);
+    }
+
+    /// Velur texta (eða engan) og les línurnar hans í bakgrunni.
+    pub fn choose_sub(&mut self, idx: Option<usize>) {
+        let Some(tools) = self.tools.clone() else { return };
+        let Some(p) = &mut self.player else { return };
+        p.sub = idx;
+        p.cues = std::sync::Arc::new(Vec::new());
+        self.sub_error = None;
+        let Some(i) = idx else {
+            self.pref_sub_lang = None;
+            return;
+        };
+        let Some(sub) = p.tracks.as_ref().and_then(|t| t.subs.get(i)).cloned() else { return };
+        self.pref_sub_lang = Some(sub.lang.clone());
+        let (tx, rx) = channel();
+        let video = p.info.path.clone();
+        std::thread::spawn(move || {
+            let r = crate::tracks::load_cues(&tools, &video, &sub);
+            let _ = tx.send((video, i, r));
+        });
+        self.cues_rx = Some(rx);
+    }
+
+    /// Velur hljóðrás (tungumál); hljóðið heldur áfram úr nýju rásinni.
+    pub fn choose_audio(&mut self, n: usize) {
+        let Some(p) = &mut self.player else { return };
+        p.audio_track = Some(n);
+        self.pref_audio_lang = p.tracks.as_ref().and_then(|t| t.audio.iter().find(|a| a.n == n)).map(|a| a.lang.clone());
+        if p.playing {
+            self.start_audio();
+        }
+    }
+
+    /// Rásir og textar sem bárust úr bakgrunni; síðasta val á tungumáli er notað aftur.
+    fn poll_tracks(&mut self) {
+        if let Some(rx) = &self.tracks_rx {
+            if let Ok((path, t)) = rx.try_recv() {
+                self.tracks_rx = None;
+                let pref_audio = self.pref_audio_lang.clone();
+                let pref_sub = self.pref_sub_lang.clone();
+                let mut want_sub = None;
+                if let Some(p) = self.player.as_mut().filter(|p| p.info.path == path) {
+                    if t.audio.len() > 1 {
+                        let pick = pref_audio.as_ref().and_then(|l| t.audio.iter().find(|a| !l.is_empty() && &a.lang == l)).or_else(|| t.audio.iter().find(|a| a.default)).map(|a| a.n);
+                        p.audio_track = pick;
+                    }
+                    if let Some(l) = pref_sub.filter(|l| !l.is_empty()) {
+                        want_sub = t.subs.iter().position(|s| s.text && s.lang == l);
+                    }
+                    p.tracks = Some(t);
+                }
+                if want_sub.is_some() {
+                    self.choose_sub(want_sub);
+                }
+            }
+        }
+        if let Some(rx) = &self.cues_rx {
+            if let Ok((path, i, r)) = rx.try_recv() {
+                self.cues_rx = None;
+                if let Some(p) = self.player.as_mut().filter(|p| p.info.path == path && p.sub == Some(i)) {
+                    match r {
+                        Ok(c) => p.cues = std::sync::Arc::new(c),
+                        Err(e) => {
+                            p.sub = None;
+                            self.sub_error = Some(e);
+                        }
+                    }
+                }
             }
         }
     }
@@ -967,12 +1092,13 @@ impl RynirApp {
         let Some(tools) = self.tools.clone() else { return };
         let secs = p.frame as f64 / p.info.fps;
         let path = p.info.path.clone();
+        let track = p.audio_track;
         if self.audio.is_none() && !self.audio_tried {
             self.audio_tried = true;
             self.audio = AudioOut::new();
         }
         if let Some(a) = &mut self.audio {
-            a.start(&tools, &path, secs, vol);
+            a.start_track(&tools, &path, secs, vol, track);
         }
     }
 
@@ -1476,7 +1602,37 @@ impl RynirApp {
         };
         self.preview = None; // fyrri gluggi lokast (og hljóðið hans)
         match crate::preview::Preview::open(&tools, path.to_path_buf()) {
-            Ok(p) => self.preview = Some(p),
+            Ok(mut p) => {
+                // halda áfram þar sem síðast var hætt í þessu myndbandi
+                if let Some(f) = self.preview_pos.get(path) {
+                    p.start_at(*f);
+                }
+                p.pref_audio_lang = self.pref_audio_lang.clone();
+                p.pref_sub_lang = self.pref_sub_lang.clone();
+                p.load_tracks(&tools);
+                self.preview = Some(p);
+            }
+            Err(e) => self.say(e),
+        }
+    }
+
+    /// Myndbandið í Rýna á allan skjáinn (eins og í forskoðunarglugganum): frá sama ramma.
+    pub fn review_fullscreen(&mut self) {
+        let (Some(tools), Some(p)) = (self.tools.clone(), self.player.as_ref()) else { return };
+        let (path, frame, playing) = (p.info.path.clone(), p.frame, p.playing);
+        let (track, cues) = (p.audio_track, p.cues.clone());
+        self.set_playing(false);
+        self.stop_audio();
+        match crate::preview::Preview::open_full(&tools, path, frame, playing) {
+            Ok(mut pv) => {
+                pv.audio_track = track;
+                pv.cues = cues;
+                pv.tracks = self.player.as_ref().and_then(|p| p.tracks.clone());
+                pv.sub = self.player.as_ref().and_then(|p| p.sub);
+                pv.pref_audio_lang = self.pref_audio_lang.clone();
+                pv.pref_sub_lang = self.pref_sub_lang.clone();
+                self.preview = Some(pv);
+            }
             Err(e) => self.say(e),
         }
     }
@@ -1485,9 +1641,30 @@ impl RynirApp {
     pub fn show_preview(&mut self, ctx: &egui::Context) {
         let (Some(tools), Some(pv)) = (self.tools.clone(), self.preview.as_mut()) else { return };
         let vol = if self.settings.muted { 0.0 } else { self.settings.volume };
-        match pv.show(ctx, &tools, vol) {
+        let action = pv.show(ctx, &tools, vol);
+        // muna hvar spilunin var (ekki á öllum skjánum úr Rýna; Rýna man það sjálft)
+        if !matches!(action, crate::preview::PreviewAction::None | crate::preview::PreviewAction::BackToReview(..)) {
+            let (path, pos) = (pv.path.clone(), pv.position());
+            self.preview_pos.insert(path, pos);
+        }
+        self.pref_audio_lang = pv.pref_audio_lang.clone();
+        self.pref_sub_lang = pv.pref_sub_lang.clone();
+        let (track, sub, cues) = (pv.audio_track, pv.sub, pv.cues.clone());
+        match action {
             crate::preview::PreviewAction::None => {}
             crate::preview::PreviewAction::Close => self.preview = None,
+            crate::preview::PreviewAction::BackToReview(f, playing) => {
+                self.preview = None;
+                if let Some(p) = &mut self.player {
+                    p.frame = f.clamp(0, p.last());
+                    p.audio_track = track;
+                    p.sub = sub;
+                    p.cues = cues;
+                }
+                if playing {
+                    self.set_playing(true);
+                }
+            }
             crate::preview::PreviewAction::AddToTimeline(p) => {
                 self.preview = None;
                 self.set_tab(MainTab::Edit);
@@ -1593,6 +1770,29 @@ impl RynirApp {
     }
 
     /// Eyðir myndbandi (og athugasemdaskrá þess): í ruslafötuna, eða varanlega á netdrifi.
+    /// Þjappar öllum völdum myndböndum (sama forstilling og „Þjappa strax“), hverju á eftir öðru.
+    pub fn compress_many(&mut self, paths: &[PathBuf]) {
+        let mut n = 0;
+        for p in paths.iter().filter(|p| crate::media::is_video(p)) {
+            if !self.compress.is_running(p) && !self.compress.is_queued(p) {
+                self.compress_now(p);
+                n += 1;
+            }
+        }
+        self.say(crate::tf!("{n} myndbönd sett í þjöppun", "{n} videos queued for compression"));
+    }
+
+    /// Eyðir mörgum skrám (í ruslafötuna, eða varanlega á netdrifi).
+    pub fn delete_videos(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+        for p in paths {
+            self.delete_video(ctx, p);
+        }
+        self.lib_multi.clear();
+        if paths.len() > 1 {
+            self.say(crate::tf!("{} skrám eytt", "{} files deleted", paths.len()));
+        }
+    }
+
     pub fn delete_video(&mut self, ctx: &egui::Context, path: &Path) {
         // Myndbandið má ekki vera opið á meðan því er eytt (Windows læsir skrám í notkun).
         if self.player.as_ref().map(|p| p.info.path.as_path() == path).unwrap_or(false) {
@@ -2090,7 +2290,10 @@ impl RynirApp {
             self.zoom = (self.zoom / 1.25).max(0.25);
         }
         // Delete (eða Cmd+Backspace eins og í Finder): eyða opna/valda myndbandinu – spyr fyrst.
-        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::COMMAND, Key::Backspace) {
+        if (pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::COMMAND, Key::Backspace)) && self.lib_multi.len() > 1 {
+            // margar valdar: spurt einu sinni fyrir þær allar
+            self.delete_many = Some(self.lib_multi.clone());
+        } else if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::COMMAND, Key::Backspace) {
             let target = self.lib_select.clone().or_else(|| self.player.as_ref().map(|p| p.info.path.clone()));
             match target {
                 Some(p) => self.delete_confirm = Some(p),
@@ -2375,6 +2578,24 @@ impl eframe::App for RynirApp {
                 }
             }
         }
+        // Prófun: RYNIR_TEST_WHEEL="x,y,línur@3000ms" snýr skrunhjólinu með Alt niðri á þessum stað.
+        if let Ok(spec) = std::env::var("RYNIR_TEST_WHEEL") {
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let started = *START.get_or_init(Instant::now);
+            if let Some((what, at)) = spec.split_once('@') {
+                let ms = at.trim().trim_end_matches("ms").parse::<u64>().unwrap_or(3000);
+                let v: Vec<f32> = what.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if v.len() == 3 && started.elapsed() >= Duration::from_millis(ms) && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let alt = egui::Modifiers { alt: true, ..Default::default() };
+                    raw.modifiers = alt;
+                    raw.events.push(egui::Event::PointerMoved(egui::Pos2::new(v[0], v[1])));
+                    raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::Vec2::new(0.0, v[2]), modifiers: alt });
+                } else if !DONE.load(std::sync::atomic::Ordering::Relaxed) {
+                    _ctx.request_repaint_after(Duration::from_millis(50));
+                }
+            }
+        }
         // Prófun: RYNIR_TEST_KEYS="Delete@100;Escape@140" ýtir á lykla í þessum römmum.
         if let Ok(spec) = std::env::var("RYNIR_TEST_KEYS") {
             let f = self.frame_count + 1;
@@ -2396,6 +2617,14 @@ impl eframe::App for RynirApp {
             for (ci, c) in spec.split(';').enumerate() {
                 // „R“ á undan = hægrismellur, „B“/„F“ = hliðarhnappar músarinnar (til baka/áfram)
                 let c = c.trim();
+                // „S“ / „C“ á undan = Shift / Ctrl haldið niðri
+                let (c, mods) = if let Some(rest) = c.strip_prefix('S') {
+                    (rest, egui::Modifiers::SHIFT)
+                } else if let Some(rest) = c.strip_prefix('C') {
+                    (rest, egui::Modifiers::COMMAND)
+                } else {
+                    (c, egui::Modifiers::NONE)
+                };
                 let (c, which) = if let Some(rest) = c.strip_prefix('R') {
                     (rest, egui::PointerButton::Secondary)
                 } else if let Some(rest) = c.strip_prefix('B') {
@@ -2409,7 +2638,7 @@ impl eframe::App for RynirApp {
                 let Some((x, y)) = xy.split_once(',') else { continue };
                 let (Ok(x), Ok(y)) = (x.trim().parse::<f32>(), y.trim().parse::<f32>()) else { continue };
                 let pos = egui::Pos2::new(x, y);
-                let button = |pressed| egui::Event::PointerButton { pos, button: which, pressed, modifiers: Default::default() };
+                let button = |pressed| egui::Event::PointerButton { pos, button: which, pressed, modifiers: mods };
                 if let Some(ms) = at.trim().strip_suffix("ms").and_then(|m| m.parse::<u64>().ok()) {
                     _ctx.request_repaint_after(Duration::from_millis(50));
                     if started.elapsed() < Duration::from_millis(ms) {
@@ -2419,10 +2648,14 @@ impl eframe::App for RynirApp {
                     match *step {
                         0 => raw.events.push(egui::Event::PointerMoved(pos)),
                         1 => {
+                            raw.modifiers = mods;
                             raw.events.push(egui::Event::PointerMoved(pos));
                             raw.events.push(button(true));
                         }
-                        2 => raw.events.push(button(false)),
+                        2 => {
+                            raw.modifiers = mods;
+                            raw.events.push(button(false));
+                        }
                         _ => {}
                     }
                     *step = (*step + 1).min(3);
@@ -2605,6 +2838,11 @@ impl eframe::App for RynirApp {
         self.poll_pings(ctx);
         self.poll_lan(ctx);
         self.poll_moves(ctx);
+        self.poll_tracks();
+        // rásir / texti á leiðinni: teikna aftur þegar það berst
+        if self.tracks_rx.is_some() || self.cues_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         if let Some(r) = self.updater.poll() {
             self.toast(crate::tf!("Ný útgáfa af ReelNotes ({}) er komin – Hjálp → Leita að uppfærslum", "A new version of ReelNotes ({}) is available – Help → Check for updates", r.version()), false, None);
         }

@@ -50,6 +50,9 @@
   **Þjappa fyrir Púls Media**. Ef ReelNotes er þegar opið fer skráin þangað (enginn nýr
   gluggi). Á Windows 11 eru þeir undir *Sýna fleiri valkosti* (Shift+F10). Á Mac er þetta
   ekki komið enn.
+* **Velja margar skrár:** Ctrl + smellur bætir skrá við (eða tekur af), Shift + smellur velur
+  allar skrár á milli. Hægrismelltu á eina þeirra → *Þjappa N myndböndum* eða *Eyða N skrám…*;
+  Delete eyðir þeim líka öllum (spyr fyrst).
 * **Eyða myndbandi:** hægrismelltu á það í safninu → *Eyða…*, eða veldu það og ýttu á
   **Delete** (á Mac Cmd+Backspace), og staðfestu (Enter eða *Eyða*). Myndbandið og
   athugasemdir þess fara í ruslafötuna (á Mac í ruslið) og má sækja þangað aftur. Á netdrifi
@@ -66,19 +69,36 @@
   í mynddílunum sjálfum hverfa ekki.
 * Of löng möppunöfn eru stytt með „…“ (allt nafnið sést þegar músin er yfir).
 
+**Tungumál og texti:** ef myndband er með fleiri en eina hljóðrás (t.d. íslenskt og enskt tal)
+eða texta (inni í skránni eða .srt/.ass/.vtt-skrá í sömu möppu) birtast **Tal:** og **💬** neðst
+við spilarann og í forskoðunarglugganum. Textinn sést neðst á myndinni (líka á öllum skjánum). Síðasta val á tungumáli er
+notað sjálfkrafa í næstu mynd. Myndtextar (PGS/DVD) eru ekki studdir.
+
+**Allur skjárinn í Rýna:** litli ferningurinn neðst í hægra horni myndbandsins sýnir það á öllum
+skjánum á sama hátt (frá sama ramma); Esc eða ferningurinn fer aftur í Rýna þar sem frá var horfið.
+
 ## Klippa – setja klippur saman
 Efst í miðjunni eru tveir flipar: **Rýna** (athugasemdir, eins og áður) og **Klippa**.
 Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið þar er á ensku).
 1. Í **Klippa**: **dragðu myndband (eða mynd) úr safninu lengst til vinstri beint á
    tímalínuna** – blátt strik sýnir hvar það lendir; fyrir ofan aðalrásina fer það á
-   yfirlagsrás. **Tvísmelltu** á myndband í safninu til að spila það í litlum
+   yfirlagsrás. **Tvísmelltu** á myndband í safninu (í Klippa eða Rýna) til að spila það í sér glugga
+   sem má draga hvert sem er, líka yfir á annan skjá; hann man hvar þú varst síðast í hverju
+   myndbandi. Í litlum
    forskoðunarglugga (með hljóði og hljóðstyrk; ferningurinn neðst í hægra horni myndarinnar
-   eða tvísmellur á hana setur hana á **allan skjáinn**, Esc til baka; *Setja á tímalínuna*
+   eða tvísmellur á hana setur hana á **allan skjáinn**: myndbandið fyllir skjáinn og
+   stjórnhnapparnir hverfa eftir 5 sek. (birtast aftur þegar músin hreyfist), Esc til baka; *Setja á tímalínuna*
    þar setur það aftast). Hægrismellur →
    *Setja á tímalínuna* setur það líka aftast. Skrár úr Explorer/Finder má líka draga inn.
+   **Texti og hljóðrásir myndbanda:** ef myndband er með texta (inni í skránni eða .srt við
+   hliðina) eða fleiri en eina hljóðrás koma þau með á tímalínuna sem **sér lög** (merkt með
+   tungumálinu). Fyrsti textinn (íslenskur ef hann er til) sést, hinir eru faldir; auka
+   hljóðrásir eru þaggaðar. Kveiktu og slökktu með auganu / hátalaranum vinstra megin við lagið.
+   Lögin fylgja myndbandinu ef það er fært. (Á stórum bíómyndum tekur smástund að lesa þetta.)
 2. Efst í klippiflipanum eru flokkarnir **Audio, Text, Stickers, Effects, Transition,
    Filters, Adjust**: smelltu á hlut eða dragðu hann á tímalínuna.
-3. Dragðu búta til á tímalínunni og dragðu enda til að stytta. **Ctrl+B** sker við
+3. Dragðu búta til á tímalínunni og dragðu enda til að stytta. **Alt + skrunhjól** (eða Ctrl + skrunhjól) þysjar tímalínuna inn og út um staðinn undir
+   músinni. **Ctrl+B** sker við
    spilunarlínuna, **Delete** eyðir, Ctrl+Z / Ctrl+Shift+Z afturkalla / endurtaka,
    Ctrl+C / Ctrl+V afrita og líma, ← → færa um einn ramma.
    Í löngu verkefni er **skrunstika** neðst á tímalínunni: dragðu hnúðinn eða smelltu á

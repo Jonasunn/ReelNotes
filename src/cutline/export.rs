@@ -176,7 +176,8 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                                     let mut af = clip_audio_filters(c.reverse, c.speed, c.volume_db, c.fade_in, c.fade_out, c.dur);
                                     af.push(format!("atrim=end={:.3}", c.dur));
                                     af.push(format!("adelay={}:all=1", (c.start * 1000.0).round() as i64));
-                                    graph.push(format!("[{input_idx}:a]{}[a{input_idx}]", af.join(",")));
+                                    let sel = c.audio_stream.map(|n| format!(":{n}")).unwrap_or_default();
+                                    graph.push(format!("[{input_idx}:a{sel}]{}[a{input_idx}]", af.join(",")));
                                     audio_labels.push(format!("[a{input_idx}]"));
                                 }
                             }
@@ -317,7 +318,8 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
             let mut af = clip_audio_filters(c.reverse, c.speed, c.volume_db, c.fade_in, c.fade_out, c.dur);
             af.push(format!("atrim=end={:.3}", c.dur));
             af.push(format!("adelay={}:all=1", (c.start * 1000.0).round() as i64));
-            graph.push(format!("[{n_in}:a]{}[a{n_in}]", af.join(",")));
+            let sel = c.audio_stream.map(|n| format!(":{n}")).unwrap_or_default();
+            graph.push(format!("[{n_in}:a{sel}]{}[a{n_in}]", af.join(",")));
             audio_labels.push(format!("[a{n_in}]"));
             n_in += 1;
         }

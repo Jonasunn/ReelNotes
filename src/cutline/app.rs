@@ -51,6 +51,14 @@ impl LeftTab {
     }
 }
 
+/// Textar og hljóðrásir myndbandsklippu, lesin í bakgrunni.
+pub struct LayerJob {
+    pub clip: u64,
+    pub tracks: crate::tracks::Tracks,
+    /// (sæti í `tracks.subs`, línurnar)
+    pub subs: Vec<(usize, Vec<crate::tracks::Cue>)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TexKey {
     pub src: u64,
@@ -151,6 +159,8 @@ pub struct App {
     pub ffmpeg_ok: bool,
     /// Media being imported that should go onto the timeline as soon as it is read.
     pub auto_place: std::collections::HashSet<u64>,
+    /// Textar og hljóðrásir myndbanda sem eru lesin í bakgrunni (verða að lögum á tímalínunni).
+    pub layer_jobs: Vec<Receiver<LayerJob>>,
     /// Dregið úr safninu á tímalínuna: hvar (tími, rás) klippan á að fara þegar hún er lesin.
     pub place_at: HashMap<u64, (f64, TrackKind)>,
     /// Where the open edit is kept between runs.
@@ -273,6 +283,7 @@ impl App {
             screenshot_sent: false,
             ffmpeg_ok: media::tool("ffmpeg").is_some() && media::tool("ffprobe").is_some(),
             auto_place: Default::default(),
+            layer_jobs: Vec::new(),
             place_at: HashMap::new(),
             autosave_path,
             autosaved: None,
@@ -384,7 +395,8 @@ impl App {
 
     /// Number of pieces on the timeline (shown on the Edit tab).
     pub fn clip_count(&self) -> usize {
-        self.project.tracks.iter().map(|t| t.clips.len()).sum()
+        // textalínur og hljóðrásir sem fylgja myndbandi eru ekki taldar sér
+        self.project.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.link.is_none()).count()
     }
 
     /// Read a file dropped on the timeline and put it at `at` on a track of kind `kind`.
@@ -519,7 +531,7 @@ impl App {
             Some(i) => i,
             None => {
                 let id = self.project.id();
-                self.project.tracks.push(Track { id, kind: TrackKind::Text, clips: vec![], muted: false, hidden: false });
+                self.project.tracks.push(Track { id, kind: TrackKind::Text, clips: vec![], muted: false, hidden: false, name: String::new() });
                 self.project.tracks.len() - 1
             }
         };
@@ -674,17 +686,17 @@ pub fn demo() -> Project {
         let cid = p.id();
         let mut t = Clip::new(cid, 0.5, 5.0, Content::Text(TextStyle { text: tt("Summer trip").into(), size: 22, bold: true, outline: true, ..Default::default() }));
         t.tf.y = 0.28;
-        p.tracks.push(Track { id: tid, kind: TrackKind::Text, clips: vec![t], muted: false, hidden: false });
+        p.tracks.push(Track { id: tid, kind: TrackKind::Text, clips: vec![t], muted: false, hidden: false, name: String::new() });
         let sid = p.id();
         let cid = p.id();
         let mut s = Clip::new(cid, 4.0, ITEM_DEFAULT, Content::Sticker { shape: StickerShape::Star, color: [255, 214, 74, 255] });
         s.tf.x = 0.3;
         s.tf.y = -0.22;
         s.tf.scale = 0.7;
-        p.tracks.push(Track { id: sid, kind: TrackKind::Sticker, clips: vec![s], muted: false, hidden: false });
+        p.tracks.push(Track { id: sid, kind: TrackKind::Sticker, clips: vec![s], muted: false, hidden: false, name: String::new() });
         let eid = p.id();
         let cid = p.id();
-        p.tracks.push(Track { id: eid, kind: TrackKind::Effect, clips: vec![Clip::new(cid, 6.0, ITEM_DEFAULT, Content::Effect { kind: EffectKind::Vignette, intensity: 70.0 })], muted: false, hidden: false });
+        p.tracks.push(Track { id: eid, kind: TrackKind::Effect, clips: vec![Clip::new(cid, 6.0, ITEM_DEFAULT, Content::Effect { kind: EffectKind::Vignette, intensity: 70.0 })], muted: false, hidden: false, name: String::new() });
         p
     }
 }
@@ -901,6 +913,120 @@ impl App {
         }
         self.selected = Some(id);
         self.project.pack_main();
+        if m.kind == MediaKind::Video {
+            if let Some(path) = m.path.clone() {
+                self.read_layers(id, path);
+            }
+        }
+    }
+
+    /// Les texta og hljóðrásir myndbandsins í bakgrunni; þau verða að lögum á tímalínunni.
+    fn read_layers(&mut self, clip: u64, path: PathBuf) {
+        let (Some(ffmpeg), Some(ffprobe)) = (media::tool("ffmpeg"), media::tool("ffprobe")) else { return };
+        let tools = crate::media::Tools { ffmpeg, ffprobe };
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let tracks = crate::tracks::probe_tracks(&tools, &path);
+            if tracks.audio.len() < 2 && !tracks.subs.iter().any(|s| s.text) {
+                return; // ekkert aukalega
+            }
+            let mut subs = vec![];
+            for (i, s) in tracks.subs.iter().enumerate().filter(|(_, s)| s.text) {
+                if let Ok(c) = crate::tracks::load_cues(&tools, &path, s) {
+                    if !c.is_empty() {
+                        subs.push((i, c));
+                    }
+                }
+            }
+            let _ = tx.send(LayerJob { clip, tracks, subs });
+        });
+        self.layer_jobs.push(rx);
+    }
+
+    /// Bætir textum (hver í sínu lagi) og auka hljóðrásum (þögguðum) við klippuna sem þau komu úr.
+    fn poll_layers(&mut self) {
+        let mut done = vec![];
+        self.layer_jobs.retain(|rx| match rx.try_recv() {
+            Ok(j) => {
+                done.push(j);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        for j in done {
+            let Some(c) = self.project.clip(j.clip).cloned() else { continue };
+            let Some(mid) = c.media_id() else { continue };
+            self.checkpoint();
+            let speed = if c.speed > 0.0 { c.speed } else { 1.0 };
+            // hljóð: klippan spilar sjálfgefnu rásina, hinar koma sem þögguð lög
+            if j.tracks.audio.len() > 1 {
+                let main = j.tracks.audio.iter().find(|a| a.default).unwrap_or(&j.tracks.audio[0]).n;
+                if let Some(cm) = self.project.clip_mut(j.clip) {
+                    cm.audio_stream = Some(main);
+                }
+                for a in j.tracks.audio.iter().filter(|a| a.n != main) {
+                    let id = self.project.id();
+                    let mut ac = Clip::new(id, c.start, c.dur, Content::Media { media: mid });
+                    ac.src_in = c.src_in;
+                    ac.speed = c.speed;
+                    ac.reverse = c.reverse;
+                    ac.audio_stream = Some(a.n);
+                    ac.link = Some(Link { parent: c.id, src: c.src_in });
+                    let tid = self.project.id();
+                    self.project.tracks.push(Track { id: tid, kind: TrackKind::Audio, clips: vec![ac], muted: true, hidden: false, name: a.label.clone() });
+                }
+            }
+            // textar: hver í sínu lagi; íslenski (eða sá fyrsti) sést, hinir eru faldir
+            if !j.subs.is_empty() {
+                let (style, tf) = self.caption_template();
+                let shown = j.subs.iter().position(|(i, _)| j.tracks.subs[*i].lang == "is").unwrap_or(0);
+                for (k, (i, cues)) in j.subs.iter().enumerate() {
+                    let tid = self.project.id();
+                    let mut clips = vec![];
+                    for q in cues {
+                        let a = (q.start - c.src_in) / speed;
+                        let b = ((q.end - c.src_in) / speed).min(c.dur);
+                        if b <= 0.0 || a >= c.dur || b - a < 0.05 {
+                            continue;
+                        }
+                        let a = a.max(0.0);
+                        let id = self.project.id();
+                        let mut tc = Clip::new(id, c.start + a, b - a, Content::Text(TextStyle { text: q.text.clone(), ..style.clone() }));
+                        tc.tf = tf.clone();
+                        tc.link = Some(Link { parent: c.id, src: c.src_in + a * speed });
+                        clips.push(tc);
+                    }
+                    if !clips.is_empty() {
+                        let name = j.tracks.subs[*i].label.clone();
+                        self.project.tracks.push(Track { id: tid, kind: TrackKind::Text, clips, muted: false, hidden: k != shown, name });
+                    }
+                }
+                self.item_tex.clear();
+            }
+        }
+    }
+
+    /// Lög sem komu úr myndbandsklippu fylgja henni ef hún er færð eða klippt framan af.
+    fn sync_links(&mut self) {
+        let parents: HashMap<u64, (f64, f64, f64)> = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .filter(|c| c.link.is_none())
+            .map(|c| (c.id, (c.start, c.src_in, if c.speed > 0.0 { c.speed } else { 1.0 })))
+            .collect();
+        for t in self.project.tracks.iter_mut() {
+            for c in t.clips.iter_mut() {
+                let Some(l) = c.link else { continue };
+                let Some((ps, pin, sp)) = parents.get(&l.parent) else { continue };
+                let want = ps + (l.src - pin) / sp;
+                if (want - c.start).abs() > 1e-4 {
+                    c.start = want;
+                }
+            }
+        }
     }
 
     pub fn add_item(&mut self, content: Content, kind: TrackKind) {
@@ -979,6 +1105,11 @@ impl App {
     }
 
     fn poll_loader(&mut self, ctx: &egui::Context) {
+        self.poll_layers();
+        if !self.layer_jobs.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        self.sync_links();
         while let Ok(msg) = self.loader_rx.try_recv() {
             match msg {
                 Loaded::Probed(r) => {
@@ -1318,7 +1449,9 @@ impl App {
             return;
         }
         let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.25);
+        // Klukkan fylgir rauntíma eins og hljóðið: ef rammi er seinn (stórt myndband) hoppar
+        // myndin fram í stað þess að dragast aftur úr hljóðinu (áður mest 0,25 s í hverjum ramma)
+        let dt = now.duration_since(self.last_tick).as_secs_f64().min(5.0);
         self.last_tick = now;
         self.playhead += dt;
         let end = self.project.duration();
@@ -1352,6 +1485,7 @@ impl App {
                         fade_out: c.fade_out,
                         dur: c.dur,
                         offset: t - c.start,
+                        stream: c.audio_stream,
                     });
                 }
             }

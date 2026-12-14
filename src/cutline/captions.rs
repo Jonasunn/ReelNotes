@@ -833,7 +833,7 @@ mod tests {
         // export: one piece per word, each with its own highlighted word
         let mut p = crate::cutline::model::Project::new("t");
         let id = p.id();
-        p.tracks.push(crate::cutline::model::Track { id, kind: crate::cutline::model::TrackKind::Text, clips: vec![crate::cutline::model::Clip::new(7, 2.0, 0.7, crate::cutline::model::Content::Text(style))], muted: false, hidden: false });
+        p.tracks.push(crate::cutline::model::Track { id, kind: crate::cutline::model::TrackKind::Text, clips: vec![crate::cutline::model::Clip::new(7, 2.0, 0.7, crate::cutline::model::Content::Text(style))], muted: false, hidden: false, name: String::new() });
         let x = crate::cutline::export::expand_word_highlights(&p);
         let parts: Vec<(f64, Option<usize>)> = x.tracks.last().unwrap().clips.iter().map(|c| match &c.content {
             crate::cutline::model::Content::Text(s) => (c.start, s.render_word),

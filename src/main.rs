@@ -15,6 +15,7 @@ mod lan;
 mod export;
 mod library;
 mod media;
+mod tracks;
 mod metaclean;
 mod panels;
 mod preview;

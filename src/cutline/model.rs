@@ -383,6 +383,20 @@ pub struct Clip {
     /// Maski teiknaður með Bezier-penna; aðeins það sem er innan hans sést.
     #[serde(default)]
     pub mask: Option<Mask>,
+    /// Hljóðrás skráarinnar sem er spiluð (`-map 0:a:N`); None = sjálfgefin rás.
+    #[serde(default)]
+    pub audio_stream: Option<usize>,
+    /// Fylgir myndbandsklippu (texti eða auka hljóðrás úr henni): færist með henni.
+    #[serde(default)]
+    pub link: Option<Link>,
+}
+
+/// Tenging við klippuna sem þetta kom úr: hvaða klippa og hvar í upprunanum þetta byrjar.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Link {
+    pub parent: u64,
+    /// Sekúndur í upprunaskránni þar sem þessi bútur byrjar.
+    pub src: f64,
 }
 
 /// Einn punktur á maska. Allt í hnitum myndarinnar sjálfrar (0..1 yfir breidd og hæð,
@@ -506,6 +520,8 @@ impl Clip {
             filter: None,
             transition_in: None,
             mask: None,
+            audio_stream: None,
+            link: None,
         }
     }
     pub fn end(&self) -> f64 {
@@ -552,6 +568,9 @@ pub struct Track {
     pub clips: Vec<Clip>,
     pub muted: bool,
     pub hidden: bool,
+    /// Nafn rásarinnar (t.d. „Íslenska“ fyrir texta eða hljóðrás úr myndbandi); tómt = ekkert.
+    #[serde(default)]
+    pub name: String,
 }
 
 impl Track {
@@ -596,7 +615,7 @@ impl Project {
             ratio: 1,
             background: [0, 0, 0],
             media: vec![],
-            tracks: vec![Track { id: 1, kind: TrackKind::Main, clips: vec![], muted: false, hidden: false }],
+            tracks: vec![Track { id: 1, kind: TrackKind::Main, clips: vec![], muted: false, hidden: false, name: String::new() }],
             next_id: 2,
             main_magnet: true,
             custom_size: None,
@@ -690,7 +709,7 @@ impl Project {
             return i;
         }
         let id = self.id();
-        self.tracks.push(Track { id, kind, clips: vec![], muted: false, hidden: false });
+        self.tracks.push(Track { id, kind, clips: vec![], muted: false, hidden: false, name: String::new() });
         self.tracks.len() - 1
     }
 
@@ -784,5 +803,28 @@ impl Project {
             c.dur = (src / speed).max(MIN_CLIP);
         }
         self.pack_main();
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn old_projects_open_and_links_are_saved() {
+        let mut c = Clip::new(5, 1.0, 2.0, Content::Media { media: 1 });
+        c.audio_stream = Some(1);
+        c.link = Some(Link { parent: 3, src: 12.5 });
+        let back: Clip = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.audio_stream, Some(1));
+        assert_eq!(back.link, Some(Link { parent: 3, src: 12.5 }));
+        // a clip and a track saved by an older version (no new fields)
+        let mut v = serde_json::to_value(&Clip::new(6, 0.0, 1.0, Content::Media { media: 1 })).unwrap();
+        v.as_object_mut().unwrap().remove("audio_stream");
+        v.as_object_mut().unwrap().remove("link");
+        let old: Clip = serde_json::from_value(v).unwrap();
+        assert_eq!((old.audio_stream, old.link), (None, None));
+        let t: Track = serde_json::from_str(r#"{"id":1,"kind":"Main","clips":[],"muted":false,"hidden":false}"#).unwrap();
+        assert_eq!(t.name, "");
     }
 }

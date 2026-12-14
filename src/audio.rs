@@ -55,8 +55,17 @@ impl AudioOut {
         self.start_filtered(tools, path, seconds, volume, None);
     }
 
+    /// Eins og `start`, úr þessari hljóðrás skráarinnar (tungumál), ef valin.
+    pub fn start_track(&mut self, tools: &Tools, path: &Path, seconds: f64, volume: f32, track: Option<usize>) {
+        self.start_full(tools, path, seconds, volume, None, track);
+    }
+
     /// Eins og `start`, með ffmpeg-hljóðsíu (t.d. `atempo=2.0` fyrir hraða klippu).
     pub fn start_filtered(&mut self, tools: &Tools, path: &Path, seconds: f64, volume: f32, filter: Option<&str>) {
+        self.start_full(tools, path, seconds, volume, filter, None);
+    }
+
+    fn start_full(&mut self, tools: &Tools, path: &Path, seconds: f64, volume: f32, filter: Option<&str>, track: Option<usize>) {
         self.stop();
         let mut cmd = command(&tools.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"])
@@ -64,6 +73,9 @@ impl AudioOut {
             .arg("-i")
             .arg(path)
             .args(["-vn", "-sn"]);
+        if let Some(n) = track {
+            cmd.args(["-map", &format!("0:a:{n}")]);
+        }
         if let Some(f) = filter {
             cmd.args(["-af", f]);
         }

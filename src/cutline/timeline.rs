@@ -211,10 +211,21 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let content_h: f32 = order.iter().map(|&i| row_height(app.project.tracks[i].kind) + 6.0).sum::<f32>() + 16.0;
     let avail_h = body.height();
     if hovered {
-        let (delta, cmd, shift) = ctx.input(|i| (i.smooth_scroll_delta, i.modifiers.command, i.modifiers.shift));
-        if cmd && delta.y != 0.0 {
+        let (delta, raw, cmd, shift, alt, zd) = ctx.input(|i| (i.smooth_scroll_delta, i.raw_scroll_delta, i.modifiers.command, i.modifiers.shift, i.modifiers.alt, i.zoom_delta()));
+        // Alt + skrunhjól (eða Ctrl + skrunhjól) = þysja inn / út, miðað við staðinn undir músinni
+        let wheel = if raw.y != 0.0 { raw.y } else { raw.x };
+        let zoom_key = alt || cmd;
+        let delta = if zoom_key { egui::Vec2::ZERO } else { delta };
+        let factor = if zoom_key && wheel != 0.0 {
+            1.0025f32.powf(wheel)
+        } else if (zd - 1.0).abs() > 1e-4 {
+            zd
+        } else {
+            1.0
+        };
+        if factor != 1.0 {
             let old = app.zoom;
-            app.zoom = (app.zoom * (1.0 + delta.y * 0.003)).clamp(2.0, 600.0);
+            app.zoom = (app.zoom * factor).clamp(2.0, 600.0);
             if let Some(p) = ctx.pointer_hover_pos() {
                 let t = (p.x - lane_left - 12.0 + app.scroll_x) / old;
                 app.scroll_x = (t * app.zoom - (p.x - lane_left - 12.0)).max(0.0);
@@ -699,7 +710,9 @@ fn draw_header(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, ti:
         };
         let col = if resp.hovered() { Color32::WHITE } else { theme::TEXT_DIM };
         icons::draw(p, br.shrink(4.0), icon, col);
-        if resp.on_hover_text(if name == "eye" { tt("Hide track") } else { tt("Mute track") }).clicked() {
+        let tip = if name == "eye" { tt("Hide track") } else { tt("Mute track") };
+        let tip = if tr.name.is_empty() { tip.to_string() } else { format!("{} – {tip}", tr.name) };
+        if resp.on_hover_text(tip).clicked() {
             app.checkpoint();
             let t = &mut app.project.tracks[ti];
             if name == "eye" {
@@ -709,6 +722,15 @@ fn draw_header(app: &mut App, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, ti:
             }
         }
         x += 22.0;
+    }
+    // nafn lagsins (t.d. „Íslenska“) við hlið hnappanna
+    if !tr.name.is_empty() && r.right() - x > 18.0 {
+        let short = crate::tracks::short_label(&tr.name);
+        let g = p.layout_no_wrap(short, egui::FontId::proportional(9.5), theme::TEXT_DIM);
+        let room = r.right() - x - 2.0;
+        if g.size().x <= room {
+            p.galley(pos2(x + 2.0, cy - g.size().y / 2.0), g, theme::TEXT_DIM);
+        }
     }
     if tr.kind == TrackKind::Main {
         // "Cover" box at the start of the main track

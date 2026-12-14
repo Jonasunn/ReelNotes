@@ -61,6 +61,8 @@ pub struct ClipSound<'a> {
     pub dur: f64,
     /// Seconds into the clip (timeline time) to start from.
     pub offset: f64,
+    /// Audio track of the file (`-map 0:a:N`); None = its default one.
+    pub stream: Option<usize>,
 }
 
 pub fn atempo_chain(speed: f64) -> String {
@@ -133,15 +135,43 @@ impl AudioEngine {
             self.out = OutputStream::try_default().ok();
         }
         let Some((_, handle)) = self.out.as_ref() else { return };
-        let mut filters = clip_audio_filters(s.reverse, s.speed, s.volume_db, s.fade_in, s.fade_out, s.dur);
-        if s.offset > 0.001 {
-            filters.push(format!("atrim=start={:.3}", s.offset));
-        }
+        // Byrjað inni í klippu: ffmpeg leitar beint þangað (-ss). Áður var lesið frá upphafi
+        // klippunnar og hent fram að spilunarlínunni (atrim), sem tók margar sekúndur í löngum
+        // myndböndum – þá byrjaði hljóðið of seint og var úr takti við myndina.
+        let speed = if s.speed > 0.0 { s.speed } else { 1.0 };
+        let (ss, len, filters) = if s.reverse || s.offset <= 0.001 {
+            let mut f = clip_audio_filters(s.reverse, s.speed, s.volume_db, s.fade_in, s.fade_out, s.dur);
+            if s.offset > 0.001 {
+                f.push(format!("atrim=start={:.3}", s.offset));
+            }
+            (s.src_in, s.src_len, f)
+        } else {
+            let skip = s.offset * speed;
+            let mut f = vec![];
+            let at = atempo_chain(speed);
+            if !at.is_empty() {
+                f.push(at);
+            }
+            if s.volume_db.abs() > 0.01 {
+                f.push(format!("volume={:.1}dB", s.volume_db));
+            }
+            let left = (s.dur - s.offset).max(0.0);
+            if s.fade_in > s.offset {
+                f.push(format!("afade=t=in:st=0:d={:.3}", s.fade_in - s.offset));
+            }
+            if s.fade_out > 0.0 {
+                f.push(format!("afade=t=out:st={:.3}:d={:.3}", (left - s.fade_out).max(0.0), s.fade_out.min(left)));
+            }
+            (s.src_in + skip, (s.src_len - skip).max(0.0), f)
+        };
         let mut cmd = command(&ff);
-        cmd.args(["-v", "error", "-ss", &format!("{:.3}", s.src_in), "-t", &format!("{:.3}", s.src_len)])
+        cmd.args(["-v", "error", "-ss", &format!("{ss:.3}"), "-t", &format!("{len:.3}")])
             .arg("-i")
             .arg(s.path)
             .arg("-vn");
+        if let Some(n) = s.stream {
+            cmd.args(["-map", &format!("0:a:{n}")]);
+        }
         if !filters.is_empty() {
             cmd.args(["-af", &filters.join(",")]);
         }

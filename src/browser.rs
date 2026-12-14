@@ -212,6 +212,9 @@ enum LibAction {
     Refresh,
     PickFolder,
     CompressNow(PathBuf),
+    /// Margar valdar skrár: þjappa öllum / eyða öllum.
+    CompressMany(Vec<PathBuf>),
+    DeleteMany(Vec<PathBuf>),
     /// Litli forskoðunarglugginn.
     Preview(PathBuf),
     /// Hreint afrit af mynd án lýsigagna (eins og Myndahreinsir).
@@ -221,6 +224,8 @@ enum LibAction {
 
 pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut acts: Vec<LibAction> = Vec::new();
+    // röð skránna eins og hún var teiknuð síðast (fyrir Shift-val)
+    app.lib_order_prev = std::mem::take(&mut app.lib_order);
     let cur_dir = app.browse_root();
     let at_computer = cur_dir.as_deref().map(crate::drives::is_computer).unwrap_or(false);
     let cur_str = match &cur_dir {
@@ -618,6 +623,8 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             LibAction::PickFolder => app.pick_folder(ctx),
             LibAction::CompressNow(p) => app.compress_now(&p),
+            LibAction::CompressMany(v) => app.compress_many(&v),
+            LibAction::DeleteMany(v) => app.delete_many = Some(v),
             LibAction::Preview(p) => app.open_preview(&p),
             LibAction::CleanMeta(p) => app.clean_metadata(ctx, &p),
             LibAction::CompressDialog(p) => app.open_compress_dialog(&p, ctx),
@@ -768,7 +775,8 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
 fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Option<&PathBuf>, acts: &mut Vec<LibAction>) {
     // Myndband sem ping vísaði á („Fara í möppu“) er merkt og flett að því einu sinni.
     let pinged = app.lib_select.as_ref() == Some(&item.path);
-    let selected = current == Some(&item.path) || pinged;
+    app.lib_order.push(item.path.clone());
+    let selected = current == Some(&item.path) || pinged || app.lib_multi.contains(&item.path);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click_and_drag());
     if pinged && app.lib_select_scroll {
         resp.scroll_to_me(Some(egui::Align::Center));
@@ -939,8 +947,53 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         }
     }
     let tip = app.quick_compress_tip(&item.path);
+    let mods = ui.input(|i| i.modifiers);
     if bresp.on_hover_text(tip).clicked() {
         acts.push(LibAction::CompressNow(item.path.clone()));
+    } else if resp.clicked() && (mods.command || mods.shift) {
+        // Ctrl: bæta við / taka af. Shift: allar skrár á milli. (Eins og í Explorer/Finder.)
+        if app.lib_multi.is_empty() {
+            // það sem var valið fyrir verður hluti af valinu
+            let before = if app.main_tab == MainTab::Edit { app.edit_pick.clone() } else { current.cloned() };
+            if let Some(b) = before.filter(|b| b != &item.path) {
+                app.lib_multi.push(b.clone());
+                if app.lib_anchor.is_none() {
+                    app.lib_anchor = Some(b);
+                }
+            }
+        }
+        if mods.shift {
+            let order = &app.lib_order_prev;
+            let anchor = app.lib_anchor.clone().unwrap_or_else(|| item.path.clone());
+            let (a, b) = (order.iter().position(|p| *p == anchor), order.iter().position(|p| *p == item.path));
+            let range: Vec<PathBuf> = match (a, b) {
+                (Some(a), Some(b)) => order[a.min(b)..=a.max(b)].to_vec(),
+                _ => vec![item.path.clone()],
+            };
+            if !mods.command {
+                app.lib_multi.clear();
+            }
+            for p in range {
+                if !app.lib_multi.contains(&p) {
+                    app.lib_multi.push(p);
+                }
+            }
+        } else if let Some(i) = app.lib_multi.iter().position(|p| *p == item.path) {
+            app.lib_multi.remove(i);
+            app.lib_anchor = Some(item.path.clone());
+        } else {
+            app.lib_multi.push(item.path.clone());
+            app.lib_anchor = Some(item.path.clone());
+        }
+    } else if resp.clicked() && !app.lib_multi.is_empty() && !resp.double_clicked() {
+        // venjulegur smellur: valið hreinsað, svo eins og áður
+        app.lib_multi.clear();
+        app.lib_anchor = Some(item.path.clone());
+        if app.main_tab == MainTab::Edit {
+            app.edit_pick = Some(item.path.clone());
+        } else {
+            acts.push(LibAction::OpenVideo(item.path.clone()));
+        }
     } else if app.main_tab == MainTab::Edit {
         // einn smellur velur skrána; tvísmellt: lítill forskoðunargluggi spilar hana
         if resp.clicked() || resp.drag_started() {
@@ -949,10 +1002,31 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         if resp.double_clicked() {
             acts.push(LibAction::Preview(item.path.clone()));
         }
+    } else if resp.double_clicked() {
+        // tvísmellt í Rýna líka: litli forskoðunarglugginn (fyrri smellurinn opnaði það í spilaranum)
+        acts.push(LibAction::Preview(item.path.clone()));
     } else if resp.clicked() {
         acts.push(LibAction::OpenVideo(item.path.clone()));
     }
+    if resp.clicked() && !(mods.command || mods.shift) {
+        app.lib_anchor = Some(item.path.clone());
+    }
+    let many: Vec<PathBuf> = if app.lib_multi.len() > 1 && app.lib_multi.contains(&item.path) { app.lib_multi.clone() } else { Vec::new() };
     resp.context_menu(|ui| {
+        if !many.is_empty() {
+            // margar valdar: aðgerðir fyrir þær allar
+            let vids = many.iter().filter(|p| crate::media::is_video(p)).count();
+            ui.label(RichText::new(tf!("{} skrár valdar", "{} files selected", many.len())).small().color(TEXT_DIM));
+            if vids > 0 && ui.button(tf!("Þjappa {vids} myndböndum", "Compress {vids} videos")).clicked() {
+                acts.push(LibAction::CompressMany(many.clone()));
+                ui.close_menu();
+            }
+            if ui.button(RichText::new(tf!("🗑 Eyða {} skrám…", "🗑 Delete {} files…", many.len())).color(OPEN_RED)).clicked() {
+                acts.push(LibAction::DeleteMany(many.clone()));
+                ui.close_menu();
+            }
+            ui.separator();
+        }
         if ui.button(t("Opna", "Open")).clicked() {
             acts.push(LibAction::OpenVideo(item.path.clone()));
             ui.close_menu();

@@ -30,6 +30,8 @@ pub fn style(ctx: &egui::Context) {
     v.widgets.active.weak_bg_fill = ACCENT.linear_multiply(0.7);
     v.window_corner_radius = CornerRadius::same(10);
     ctx.set_visuals(v);
+    // tvísmellur eins og í Windows: seinni smellurinn má koma allt að hálfri sekúndu síðar
+    ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.5);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = Vec2::new(8.0, 6.0);
         s.spacing.button_padding = Vec2::new(8.0, 4.0);
@@ -107,6 +109,7 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     }
     crate::compress_ui::ui_dialog(app, ctx);
     ui_delete_confirm(app, ctx);
+    ui_delete_many(app, ctx);
     ui_new_folder(app, ctx);
     app.show_preview(ctx);
     crate::browser::drag_ghost(ctx);
@@ -211,6 +214,54 @@ fn ui_delete_confirm(app: &mut RynirApp, ctx: &egui::Context) {
             app.delete_video(ctx, &path);
         }
         Some(false) => app.delete_confirm = None,
+        None => {}
+    }
+}
+
+/// Staðfesting á því að eyða mörgum skrám í einu.
+fn ui_delete_many(app: &mut RynirApp, ctx: &egui::Context) {
+    let Some(paths) = app.delete_many.clone() else { return };
+    let permanent = paths.iter().any(|p| crate::trash::is_network(p));
+    let mut choice: Option<bool> = None;
+    egui::Modal::new(egui::Id::new("delete_many")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading(crate::tf!("Eyða {} skrám?", "Delete {} files?", paths.len()));
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+            for p in &paths {
+                ui.label(RichText::new(p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).small().color(TEXT_DIM));
+            }
+        });
+        ui.add_space(6.0);
+        if permanent {
+            ui.label(
+                RichText::new(t(
+                    "Skrárnar eru á netdrifi, sem hefur enga ruslafötu: þeim verður eytt varanlega og það er ekki hægt að afturkalla.",
+                    "The files are on a network drive, which has no Recycle Bin: they will be deleted permanently and this can't be undone.",
+                ))
+                .color(OPEN_RED),
+            );
+        } else {
+            ui.label(t("Skrárnar fara í ruslafötuna (með athugasemdum sínum).", "The files go to the Recycle Bin (with their notes)."));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let label = if permanent { t("Eyða varanlega", "Delete permanently") } else { t("Eyða", "Delete") };
+            let b = egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(Color32::from_rgb(0xC6, 0x3B, 0x34));
+            if ui.add(b).on_hover_text("Enter").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                choice = Some(true);
+            }
+            if ui.button(t("Hætta við", "Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                choice = Some(false);
+            }
+        });
+    });
+    match choice {
+        Some(true) => {
+            app.delete_many = None;
+            app.delete_videos(ctx, &paths);
+        }
+        Some(false) => app.delete_many = None,
         None => {}
     }
 }
@@ -883,6 +934,10 @@ fn ui_viewer(app: &mut RynirApp, ui: &mut egui::Ui) {
         painter.text(img.center(), Align2::CENTER_CENTER, e, FontId::proportional(16.0), OPEN_RED);
     }
 
+    // Texti (valinn neðst) á myndinni.
+    if let Some(c) = crate::tracks::cue_at(&p.cues, p.frame as f64 / p.info.fps.max(1.0)) {
+        crate::tracks::draw_cue(&painter, img, c);
+    }
     // Teikningar allra notenda á þessum ramma.
     let strokes = p.review.strokes_on(p.frame);
     let me = app.settings.user_name.clone();
@@ -1082,10 +1137,24 @@ fn ui_viewer(app: &mut RynirApp, ui: &mut egui::Ui) {
             ACCENT,
         );
     }
+    // Lítill ferningur neðst í hægra horni: myndbandið á allan skjáinn
+    let fb = Rect::from_min_size(area.right_bottom() - Vec2::new(34.0, 32.0), Vec2::new(26.0, 26.0));
+    let fresp = ui.interact(fb, ui.id().with("review_full"), Sense::click());
+    let hot = fresp.hovered();
+    painter.rect_filled(fb, CornerRadius::same(4), Color32::from_black_alpha(if hot { 200 } else { 150 }));
+    let st = Line::new(1.5_f32, if hot { Color32::WHITE } else { Color32::from_gray(210) });
+    let k = fb.shrink(7.0);
+    for (c, dx, dy) in [(k.left_top(), 1.0, 1.0), (k.right_top(), -1.0, 1.0), (k.right_bottom(), -1.0, -1.0), (k.left_bottom(), 1.0, -1.0)] {
+        painter.line_segment([c, c + Vec2::new(dx * 4.0, 0.0)], st);
+        painter.line_segment([c, c + Vec2::new(0.0, dy * 4.0)], st);
+    }
+    if fresp.on_hover_text(t("Allur skjárinn (Esc til baka)", "Full screen (Esc to go back)")).clicked() {
+        app.review_fullscreen();
+    }
     // Stærð myndbandsins í prósentum (100% = raunstærð), alltaf sýnd.
     let label = if percent >= 10.0 { format!("{percent:.0}%") } else { format!("{percent:.1}%") };
     let galley = painter.layout_no_wrap(label, FontId::proportional(12.0), Color32::from_gray(200));
-    let pos = area.right_bottom() + Vec2::new(-10.0 - galley.size().x, -8.0 - galley.size().y);
+    let pos = area.right_bottom() + Vec2::new(-44.0 - galley.size().x, -12.0 - galley.size().y);
     painter.rect_filled(
         Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(5.0, 2.0)),
         CornerRadius::same(4),
@@ -1226,6 +1295,21 @@ fn ui_transport(app: &mut RynirApp, ui: &mut egui::Ui) {
                 ui.selectable_value(&mut app.settings.play_mode, PlayMode::Once, t("Einu sinni", "Play once"));
             });
         ui.add_space(6.0);
+        // Tungumál (hljóðrás) og texti, ef myndbandið býður upp á það
+        let tracks = app.player.as_ref().and_then(|p| p.tracks.clone());
+        if let Some(tr) = tracks {
+            let (cur_audio, cur_sub) = app.player.as_ref().map(|p| (p.audio_track, p.sub)).unwrap_or((None, None));
+            let (pick_audio, pick_sub) = crate::tracks::track_pickers(ui, "review", &tr, cur_audio, cur_sub);
+            if let Some(n) = pick_audio {
+                app.choose_audio(n);
+            }
+            if let Some(i) = pick_sub {
+                app.choose_sub(i);
+            }
+            if let Some(e) = &app.sub_error {
+                ui.label(RichText::new("⚠").color(OPEN_RED)).on_hover_text(e.clone());
+            }
+        }
         let icon = if app.settings.muted || app.settings.volume == 0.0 { "🔇" } else { "🔊" };
         let mute = ui.button(icon).on_hover_text(t("Hljóð af/á", "Sound off/on")).clicked();
         if mute {
