@@ -5,27 +5,72 @@ use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Hversu mikið hljóð hefur verið spilað: myndin fylgir þessu (hljóðið er klukkan), svo
+/// hljóð og mynd haldast saman líka þegar löng skrá er sein að byrja eða hikstar.
+#[derive(Default)]
+pub struct Progress {
+    /// Sýni (bæði hljóðrásir talin) sem hafa farið til hljóðkortsins.
+    pub samples: AtomicU64,
+    /// Hljóðið kláraðist (skráin búin): ekki lengur nothæft sem klukka.
+    pub ended: AtomicBool,
+}
 
 struct PipeSource {
     rx: Receiver<Vec<i16>>,
     buf: Vec<i16>,
     pos: usize,
+    progress: Arc<Progress>,
 }
 
 impl Iterator for PipeSource {
     type Item = i16;
     fn next(&mut self) -> Option<i16> {
         while self.pos >= self.buf.len() {
-            self.buf = self.rx.recv().ok()?;
+            match self.rx.recv() {
+                Ok(b) => self.buf = b,
+                Err(_) => {
+                    self.progress.ended.store(true, Ordering::Relaxed);
+                    return None;
+                }
+            }
             self.pos = 0;
         }
         let s = self.buf[self.pos];
         self.pos += 1;
+        self.progress.samples.fetch_add(1, Ordering::Relaxed);
         Some(s)
     }
 }
+
+/// Ein klippa sem hljómar: spilarinn, ffmpeg og hvar á tímalínunni hljóðið byrjaði.
+struct Playing {
+    sink: Sink,
+    child: Child,
+    progress: Arc<Progress>,
+    /// Tími á tímalínunni þar sem fyrsta sýnið á heima.
+    t0: f64,
+    started: Instant,
+    /// Síðast þegar sýnum fjölgaði (til að sjá ef hljóðið stöðvast).
+    last: (u64, Instant),
+}
+
+/// Staða hljóðklukkunnar.
+pub enum Clock {
+    /// Hljóð spilast: þetta er staðurinn á tímalínunni sem heyrist núna.
+    At(f64),
+    /// Hljóðið er að fara af stað (ffmpeg að opna og leita í skránni): myndin bíður.
+    Starting,
+    /// Ekkert nothæft hljóð: myndin fylgir rauntíma.
+    None,
+}
+
+/// Biðtími úttaksins (hljóðkortið er aðeins á eftir því sem er sótt úr spilaranum).
+const OUTPUT_LATENCY: f64 = 0.03;
 
 impl Source for PipeSource {
     fn current_frame_len(&self) -> Option<usize> {
@@ -44,7 +89,7 @@ impl Source for PipeSource {
 
 pub struct AudioEngine {
     out: Option<(OutputStream, OutputStreamHandle)>,
-    playing: HashMap<u64, (Sink, Child)>,
+    playing: HashMap<u64, Playing>,
 }
 
 /// What one clip needs to sound right.
@@ -112,24 +157,61 @@ impl AudioEngine {
         self.playing.contains_key(&clip)
     }
     pub fn stop_all(&mut self) {
-        for (_, (sink, mut child)) in self.playing.drain() {
-            sink.stop();
-            let _ = child.kill();
-            let _ = child.wait();
+        for (_, mut p) in self.playing.drain() {
+            p.sink.stop();
+            let _ = p.child.kill();
+            let _ = p.child.wait();
         }
     }
     /// Stop clips that aren't in `keep`.
     pub fn retain(&mut self, keep: &[u64]) {
         let gone: Vec<u64> = self.playing.keys().filter(|k| !keep.contains(k)).cloned().collect();
         for k in gone {
-            if let Some((sink, mut child)) = self.playing.remove(&k) {
-                sink.stop();
-                let _ = child.kill();
-                let _ = child.wait();
+            if let Some(mut p) = self.playing.remove(&k) {
+                p.sink.stop();
+                let _ = p.child.kill();
+                let _ = p.child.wait();
             }
         }
     }
-    pub fn start(&mut self, s: ClipSound) {
+
+    /// Hvar á tímalínunni hljóðið er statt (klippan sem byrjaði fyrst og spilast enn).
+    /// Hljóð sem hefur ekki fengið ný sýni í 1,5 s (stöðvað) eða er búið er ekki notað.
+    pub fn clock(&mut self) -> Clock {
+        let now = Instant::now();
+        let mut best: Option<(Instant, f64)> = None;
+        let mut starting = false;
+        for p in self.playing.values_mut() {
+            let n = p.progress.samples.load(Ordering::Relaxed);
+            if n != p.last.0 {
+                p.last = (n, now);
+            }
+            if p.progress.ended.load(Ordering::Relaxed) {
+                continue;
+            }
+            if n == 0 {
+                // ffmpeg að opna skrána og leita (getur tekið smástund í löngum skrám á netdrifi)
+                if now.duration_since(p.started) < Duration::from_millis(2500) {
+                    starting = true;
+                }
+                continue;
+            }
+            if now.duration_since(p.last.1) > Duration::from_millis(1500) {
+                continue;
+            }
+            let t = p.t0 + (n as f64 / (2.0 * 44100.0) - OUTPUT_LATENCY).max(0.0);
+            if best.map(|b| p.started < b.0).unwrap_or(true) {
+                best = Some((p.started, t));
+            }
+        }
+        match best {
+            Some((_, t)) => Clock::At(t),
+            None if starting => Clock::Starting,
+            None => Clock::None,
+        }
+    }
+    /// `t0` = staðurinn á tímalínunni þar sem hljóðið byrjar (klippan byrjar + `offset`).
+    pub fn start(&mut self, s: ClipSound, t0: f64) {
         let Some(ff) = tool("ffmpeg") else { return };
         if self.out.is_none() {
             self.out = OutputStream::try_default().ok();
@@ -203,7 +285,9 @@ impl AudioEngine {
             }
         });
         let Ok(sink) = Sink::try_new(handle) else { return };
-        sink.append(PipeSource { rx, buf: vec![], pos: 0 });
-        self.playing.insert(s.clip, (sink, child));
+        let progress = Arc::new(Progress::default());
+        sink.append(PipeSource { rx, buf: vec![], pos: 0, progress: progress.clone() });
+        let now = Instant::now();
+        self.playing.insert(s.clip, Playing { sink, child, progress, t0, started: now, last: (0, now) });
     }
 }

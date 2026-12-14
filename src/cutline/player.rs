@@ -467,8 +467,14 @@ fn sub2(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painter: &egui::Painter, id: u64, q: [Pos2; 4], size: Vec2, rot: f32) {
     let fr = Frame::new(q, size, rot);
     let mask = app.project.clip(id).and_then(|c| c.mask.clone()).unwrap_or_default();
+    if let Some(s) = mask.split {
+        split_editor(app, ctx, resp, painter, id, &fr, s);
+        return;
+    }
     let n = mask.points.len();
     let pointer = ctx.pointer_latest_pos();
+    app.mask_sel.retain(|&i| i < n);
+    let shift = ctx.input(|i| i.modifiers.shift);
 
     // ---- teikna
     let line: Vec<Pos2> = mask.flatten(24).into_iter().map(|p| fr.to_screen(p)).collect();
@@ -542,7 +548,7 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
         }
         let closing = !mask.closed && i == 0 && n >= 3 && hover == Some(MaskHit::Point(0));
         let r = Rect::from_center_size(c, vec2(8.0, 8.0) * if closing { 1.5 } else { 1.0 });
-        let fill = if app.mask_point == Some(i) { theme::ACCENT } else { Color32::WHITE };
+        let fill = if app.mask_point == Some(i) || app.mask_sel.contains(&i) { theme::ACCENT } else { Color32::WHITE };
         painter.rect_filled(r, 1.0, fill);
         painter.rect_stroke(r, 1.0, Stroke::new(1.0, Color32::from_black_alpha(200)), StrokeKind::Outside);
     }
@@ -563,8 +569,16 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
     if resp.secondary_clicked() {
         if let Some(MaskHit::Point(i)) = pointer.and_then(|p| hit_at(p)) {
             app.checkpoint();
+            // hægrismellt á valinn punkt: allir valdir punktar fara
+            let mut gone: Vec<usize> = if app.mask_sel.contains(&i) { app.mask_sel.clone() } else { vec![i] };
+            gone.sort_unstable();
+            gone.dedup();
             if let Some(m) = app.project.clip_mut(id).and_then(|c| c.mask.as_mut()) {
-                m.points.remove(i);
+                for &g in gone.iter().rev() {
+                    if g < m.points.len() {
+                        m.points.remove(g);
+                    }
+                }
                 if m.points.len() < 3 {
                     m.closed = false;
                 }
@@ -573,6 +587,7 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
                 }
             }
             app.mask_point = None;
+            app.mask_sel.clear();
             return;
         }
     }
@@ -611,16 +626,39 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
                         m.closed = true;
                     }
                     app.mask_point = Some(0);
+                    app.mask_sel = vec![0];
                     app.drag = Drag::MaskNew { clip: id, idx: 0 };
+                }
+                Some(MaskHit::Point(i)) if shift => {
+                    // Shift + smellur: bæta punktinum við valið (eða taka hann af)
+                    if let Some(k) = app.mask_sel.iter().position(|&j| j == i) {
+                        app.mask_sel.remove(k);
+                        app.mask_point = app.mask_sel.last().copied();
+                    } else {
+                        if app.mask_sel.is_empty() {
+                            if let Some(prev) = app.mask_point.filter(|&p| p < n && p != i) {
+                                app.mask_sel.push(prev);
+                            }
+                        }
+                        app.mask_sel.push(i);
+                        app.mask_point = Some(i);
+                        app.begin_gesture();
+                        app.drag = Drag::MaskPoint { clip: id, idx: i, grab: sub2(l, mask.points[i].p) };
+                    }
                 }
                 Some(MaskHit::Point(i)) => {
                     app.begin_gesture();
                     app.mask_point = Some(i);
+                    // gripið í valinn punkt: allir valdir færast saman; annars bara þessi
+                    if !app.mask_sel.contains(&i) {
+                        app.mask_sel = vec![i];
+                    }
                     app.drag = Drag::MaskPoint { clip: id, idx: i, grab: sub2(l, mask.points[i].p) };
                 }
                 Some(MaskHit::Handle(i, out)) => {
                     app.begin_gesture();
                     app.mask_point = Some(i);
+                    app.mask_sel = vec![i];
                     app.drag = Drag::MaskHandle { clip: id, idx: i, out };
                 }
                 None if seg_at(p).is_some() => {
@@ -630,6 +668,7 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
                     if let Some(m) = app.project.clip_mut(id).and_then(|c| c.mask.as_mut()) {
                         let idx = split_segment(m, seg, t);
                         app.mask_point = Some(idx);
+                        app.mask_sel = vec![idx];
                         let at = m.points[idx].p;
                         app.drag = Drag::MaskPoint { clip: id, idx, grab: sub2(l, at) };
                     }
@@ -641,10 +680,16 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
                         m.points.push(crate::cutline::model::MaskPoint::corner(l[0], l[1]));
                         let idx = m.points.len() - 1;
                         app.mask_point = Some(idx);
+                        app.mask_sel = vec![idx];
                         app.drag = Drag::MaskNew { clip: id, idx };
                     }
                 }
-                None => app.mask_point = None,
+                // smellt á autt svæði: valið hreinsað (nema Shift sé niðri)
+                None if !shift => {
+                    app.mask_point = None;
+                    app.mask_sel.clear();
+                }
+                None => {}
             }
         }
     }
@@ -667,7 +712,14 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
                             }
                         }
                         Drag::MaskPoint { grab, .. } => {
-                            m.points[idx].p = sub2(l, grab);
+                            // allir valdir punktar færast jafn mikið og sá sem gripið var í
+                            let d = sub2(sub2(l, grab), m.points[idx].p);
+                            let sel = &app.mask_sel;
+                            for j in 0..m.points.len() {
+                                if j == idx || (sel.contains(&idx) && sel.contains(&j)) {
+                                    m.points[j].p = add2(m.points[j].p, d);
+                                }
+                            }
                         }
                         Drag::MaskHandle { out, .. } => {
                             let mp = &mut m.points[idx];
@@ -695,6 +747,90 @@ fn mask_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painte
             }
         }
         _ => {}
+    }
+}
+
+/// Hvar línan (punktur `c`, stefna `d`) sker myndina (0..1 í báðar áttir): bil á `u`.
+fn clip_to_picture(c: [f32; 2], d: [f32; 2]) -> Option<(f32, f32)> {
+    let (mut lo, mut hi) = (-10.0f32, 10.0f32);
+    for k in 0..2 {
+        if d[k].abs() < 1e-6 {
+            if c[k] < 0.0 || c[k] > 1.0 {
+                return None;
+            }
+        } else {
+            let a = (0.0 - c[k]) / d[k];
+            let b = (1.0 - c[k]) / d[k];
+            lo = lo.max(a.min(b));
+            hi = hi.min(a.max(b));
+        }
+    }
+    (hi > lo).then_some((lo, hi))
+}
+
+/// Samanburðarmaski: hvít lína yfir myndina sem er dregin til hliðar (klippan sést öðrum
+/// megin við hana, klippan fyrir neðan hinum megin). Hringurinn neðst á línunni snýr henni.
+fn split_editor(app: &mut App, ctx: &egui::Context, resp: &egui::Response, painter: &egui::Painter, id: u64, fr: &Frame, s: crate::cutline::model::Split) {
+    let (d, _) = Mask::split_dirs(&s);
+    let c = s.pos;
+    let at = |u: f32| fr.to_screen([c[0] + d[0] * u, c[1] + d[1] * u]);
+    let (lo, hi) = clip_to_picture(c, d).unwrap_or((-0.5, 0.5));
+    let (a, b) = (at(lo), at(hi));
+    painter.line_segment([a, b], Stroke::new(4.0, Color32::from_black_alpha(110)));
+    painter.line_segment([a, b], Stroke::new(2.0, Color32::WHITE));
+    // grip á miðri línunni og snúningshringur nálægt neðri endanum
+    let mid_u = if (lo..=hi).contains(&0.0) { 0.0 } else { (lo + hi) / 2.0 };
+    let grip = at(mid_u);
+    let rot_at = at(mid_u + (hi - mid_u) * 0.85);
+    painter.circle(grip, 9.0, Color32::from_black_alpha(120), Stroke::new(2.0, Color32::WHITE));
+    painter.text(grip, egui::Align2::CENTER_CENTER, "↔", egui::FontId::proportional(12.0), Color32::WHITE);
+    painter.circle(rot_at, 6.0, Color32::WHITE, Stroke::new(1.5, theme::ACCENT));
+
+    let pointer = ctx.pointer_latest_pos();
+    let near_rot = |p: Pos2| p.distance(rot_at) <= 10.0;
+    if matches!(app.drag, Drag::None) && resp.hovered() {
+        let icon = match ctx.pointer_hover_pos() {
+            Some(p) if near_rot(p) => egui::CursorIcon::Alias,
+            _ => egui::CursorIcon::ResizeHorizontal,
+        };
+        ctx.set_cursor_icon(icon);
+    }
+    let pressed = ctx.input(|i| i.pointer.primary_pressed());
+    if pressed && resp.hovered() && matches!(app.drag, Drag::None) {
+        if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+            app.begin_gesture();
+            app.drag = Drag::MaskSplit { clip: id, rotate: near_rot(p) };
+        }
+    }
+    if let Drag::MaskSplit { clip, rotate } = app.drag {
+        if clip != id {
+            return;
+        }
+        if let (Some(p), Some(m)) = (pointer, app.project.clip_mut(id).and_then(|c| c.mask.as_mut())) {
+            if let Some(mut sp) = m.split {
+                let l = fr.to_local(p);
+                if rotate {
+                    // stefnan frá miðju línunnar að músinni (í dílum skjásins, svo halli sé réttur)
+                    let center = fr.to_screen(sp.pos);
+                    let v = p - center;
+                    if v.length() > 4.0 {
+                        let lc = fr.to_local(center);
+                        let dl = [l[0] - lc[0], l[1] - lc[1]];
+                        sp.angle = dl[0].atan2(dl[1]).to_degrees();
+                    }
+                } else {
+                    // línan fer þangað sem músin er (innan myndarinnar)
+                    sp.pos = [l[0].clamp(0.0, 1.0), l[1].clamp(0.0, 1.0)];
+                }
+                m.split = Some(sp);
+                m.sync_split();
+            }
+        }
+        ctx.request_repaint();
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            app.drag = Drag::None;
+            app.end_gesture();
+        }
     }
 }
 

@@ -36,7 +36,8 @@
   heimamöppuna (þá sem valin var með „Mappa…“ eða í uppsetningu).
 * **Stjarnan** festir möppuna í flýtileiðir (eins og hliðarstikan í Finder).
 * Möppur birtast fyrst, með fjölda myndbanda og opinna athugasemda; svo myndböndin, sem birtast
-  eins og áður. Hægrismelltu til að *Afrita slóð* eða *Sýna í Explorer / Finder*.
+  eins og áður. **Tvísmelltu á möppu til að opna hana** (einn smellur velur hana bara, eins og
+  í Explorer). Í möpputrénu dugar einn smellur. Hægrismelltu til að *Afrita slóð* eða *Sýna í Explorer / Finder*.
 * **Draga út:** gríptu myndband í safninu og dragðu það út fyrir gluggann yfir í Explorer/Finder, tölvupóst,
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
 * Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
@@ -124,6 +125,14 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    punkti og haltu Alt niðri til að brjóta bogann. **Feather** gerir brúnina mjúka, **Invert**
    snýr maskanum við, og *Rectangle* / *Ellipse* gefa tilbúna lögun til að byrja með. Maskinn
    fylgir klippunni þegar hún er færð, stækkuð eða snúið, og kemur eins út í útflutningi.
+   **Margir punktar í einu:** haltu **Shift** niðri og smelltu á punkta til að velja fleiri
+   (þeir verða bláir); dragðu einn þeirra og þeir færast allir saman. Hægrismellur á valinn
+   punkt eyðir öllum völdu punktunum. Smellur á autt svæði hreinsar valið.
+   **Samanburðarmaski** (í Maski-flipanum): settu klippu á yfirlagsrás fyrir ofan aðra klippu
+   og veldu *Samanburðarmaski*. Þá kemur hvít lína yfir myndina: efri klippan sést hægra megin
+   við hana og sú fyrir neðan vinstra megin. Dragðu línuna til hliðar til að sýna meira af
+   annarri hvorri, dragðu litla hringinn neðst á línunni til að halla henni, og *Skipta um
+   hlið* setur efri klippuna vinstra megin. *Mjúk brún* gerir skilin mjúk.
 5. **Snið** undir myndinni velur lögun (t.d. 16:9 eða 9:16). Í *Upplýsingum* (þegar enginn bútur
    er valinn) → *Snið* → **Eigin stærð…** má slá inn breidd × hæð í dílum; útflutningurinn
    verður þá nákvæmlega þessi stærð.

@@ -84,6 +84,8 @@ pub enum Drag {
     MaskPoint { clip: u64, idx: usize, grab: [f32; 2] },
     /// Handfang dregið (out = handfangið á eftir punktinum).
     MaskHandle { clip: u64, idx: usize, out: bool },
+    /// Lína samanburðarmaskans færð (eða snúið, `rotate`).
+    MaskSplit { clip: u64, rotate: bool },
 }
 
 /// Maski sem á að setja á mynd í forskoðun.
@@ -122,6 +124,8 @@ pub struct App {
     pub playing: bool,
     pub last_tick: Instant,
     pub zoom: f32,
+    /// Minnsti aðdráttur: þá sést öll tímalínan í glugganum (reiknað í hverjum ramma).
+    pub min_zoom: f32,
     pub scroll_x: f32,
     pub scroll_y: f32,
     pub snapping: bool,
@@ -134,6 +138,8 @@ pub struct App {
     pub mask_edit: Option<u64>,
     /// Valinn punktur maskans (sýndur fylltur).
     pub mask_point: Option<usize>,
+    /// Allir valdir punktar (Shift + smellur bætir við); þeir færast saman.
+    pub mask_sel: Vec<usize>,
     /// Reiknaðir maskar: (fingrafar, breidd, hæð) → gegnsæi.
     pub mask_cache: HashMap<(u64, usize, usize), Arc<Vec<u8>>>,
     pub drag: Drag,
@@ -249,6 +255,7 @@ impl App {
             playing: false,
             last_tick: Instant::now(),
             zoom: 60.0,
+            min_zoom: 2.0,
             scroll_x: 0.0,
             scroll_y: 0.0,
             snapping: true,
@@ -268,6 +275,7 @@ impl App {
             mask_edit: None,
             insp_goto: None,
             mask_point: None,
+            mask_sel: Vec::new(),
             mask_cache: HashMap::new(),
             last_good: HashMap::new(),
             item_tex: HashMap::new(),
@@ -1171,16 +1179,36 @@ impl App {
         }
         // Test: RYNIR_TEST_MASK="ellipse:40" (or "rect:0", "pen") puts a mask with this feather on
         // the first clip, selects it and opens the Mask tab ("pen" only opens the tab).
-        if let Ok(spec) = std::env::var("RYNIR_TEST_MASK") {
+        // Test: RYNIR_TEST_OVERLAY=<file> puts this file on an overlay track at 0 s once the clips are in.
+        if let Some(f) = std::env::var_os("RYNIR_TEST_OVERLAY").map(PathBuf::from) {
             static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if self.importing == 0 && self.auto_place.is_empty() && self.clip_count() > 0 && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                self.import_and_place_at(f, 0.0, TrackKind::Overlay);
+            }
+        }
+        let overlay_wanted = std::env::var_os("RYNIR_TEST_OVERLAY").is_some();
+        if let Ok(spec) = std::env::var("RYNIR_TEST_MASK") {
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let overlay_in = !overlay_wanted || self.project.tracks.iter().any(|t| t.kind == TrackKind::Overlay && !t.clips.is_empty());
+            if self.importing == 0 && self.auto_place.is_empty() && self.clip_count() > 0 && overlay_in && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 let (shape, feather) = spec.split_once(':').unwrap_or((spec.as_str(), "0"));
                 let feather = feather.parse::<f32>().unwrap_or(0.0);
-                let first = self.project.tracks.iter().find(|t| t.kind == TrackKind::Main).and_then(|t| t.clips.first()).map(|c| c.id);
+                // ("split" fer á klippuna á yfirlagsrásinni ef hún er til)
+                let on_overlay = if shape == "split" { self.project.tracks.iter().find(|t| t.kind == TrackKind::Overlay).and_then(|t| t.clips.first()).map(|c| c.id) } else { None };
+                let first = on_overlay.or_else(|| self.project.tracks.iter().find(|t| t.kind == TrackKind::Main).and_then(|t| t.clips.first()).map(|c| c.id));
                 if let Some(id) = first {
                     let m = match shape {
                         "rect" => Some(Mask::rectangle()),
                         "ellipse" => Some(Mask::ellipse()),
+                        "split" => {
+                            let mut m = Mask::split();
+                            // RYNIR_TEST_SPLIT="0.3,20": staða og halli
+                            if let Some((p, a)) = std::env::var("RYNIR_TEST_SPLIT").ok().and_then(|v| v.split_once(',').map(|(p, a)| (p.parse::<f32>().unwrap_or(0.5), a.parse::<f32>().unwrap_or(0.0)))) {
+                                m.split = Some(crate::cutline::model::Split { pos: [p, 0.5], angle: a });
+                                m.sync_split();
+                            }
+                            Some(m)
+                        }
                         _ => None,
                     };
                     if let (Some(m), Some(c)) = (m, self.project.clip_mut(id)) {
@@ -1466,7 +1494,14 @@ impl App {
         // myndin fram í stað þess að dragast aftur úr hljóðinu (áður mest 0,25 s í hverjum ramma)
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(5.0);
         self.last_tick = now;
-        self.playhead += dt;
+        // Hljóðið er klukkan: myndin sýnir það sem heyrist. Löng skrá er stundum sein að fara
+        // af stað eða hikstar (netdrif); áður hélt myndin áfram eftir rauntíma og hljóðið varð
+        // æ meira á eftir. Nú bíður myndin meðan hljóðið fer af stað og fylgir því svo.
+        match self.audio.clock() {
+            crate::cutline::audio::Clock::At(t) if (t - self.playhead).abs() < 3.0 => self.playhead = t.max(self.playhead - 0.2),
+            crate::cutline::audio::Clock::Starting => {}
+            _ => self.playhead += dt,
+        }
         let end = self.project.duration();
         if self.playhead >= end {
             self.playhead = end;
@@ -1499,7 +1534,7 @@ impl App {
                         dur: c.dur,
                         offset: t - c.start,
                         stream: c.audio_stream,
-                    });
+                    }, t);
                 }
             }
         }
@@ -1553,10 +1588,10 @@ impl App {
             self.request(Pending::Open(None));
         }
         if cmd && (pressed(Key::Equals) || pressed(Key::Plus)) {
-            self.zoom = (self.zoom * 1.25).min(600.0);
+            self.zoom_by(1.25);
         }
         if cmd && pressed(Key::Minus) {
-            self.zoom = (self.zoom / 1.25).max(2.0);
+            self.zoom_by(1.0 / 1.25);
         }
         if !cmd && pressed(Key::ArrowLeft) {
             let t = ((self.playhead * 30.0).round() - 1.0) / 30.0;
@@ -1755,6 +1790,15 @@ impl App {
 }
 
 impl App {
+    /// Þysja inn (f > 1) eða út. Lengst út sést öll tímalínan, frá byrjun.
+    pub fn zoom_by(&mut self, f: f32) {
+        self.zoom = (self.zoom * f).clamp(self.min_zoom, 600.0_f32.max(self.min_zoom));
+        if self.zoom <= self.min_zoom * 1.001 {
+            self.zoom = self.min_zoom;
+            self.scroll_x = 0.0;
+        }
+    }
+
     /// Draw the whole editor inside `ui` (the Edit tab). Keyboard shortcuts are handled by
     /// the caller through [`App::shortcuts`], so they only work while the Edit tab is open.
     pub fn ui(&mut self, ui: &mut egui::Ui) {

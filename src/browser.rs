@@ -961,8 +961,10 @@ pub fn drag_ghost(ctx: &egui::Context) {
 fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry, acts: &mut Vec<LibAction>, det: Option<(Cols, Option<std::time::SystemTime>)>) {
     let h = if det.is_some() { DROW_H } else { 38.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
+    // einn smellur velur möppuna (lituð), tvísmellur opnar hana, eins og í Explorer
+    let picked = app.lib_file_pick.as_ref() == Some(&f.path);
     if let Some((cols, time)) = det.filter(|_| ui.is_rect_visible(rect)) {
-        let bg = if resp.hovered() { PANEL_2 } else { Color32::TRANSPARENT };
+        let bg = if picked { ACCENT.linear_multiply(0.35) } else if resp.hovered() { PANEL_2 } else { Color32::TRANSPARENT };
         let path = f.path.clone();
         let icon = move |p: &egui::Painter, r: Rect| {
             if !draw_place(p, r, &path) {
@@ -973,7 +975,9 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
         draw_detail_row(ui, rect, bg, &icon, &f.name, time, &kind, None, &cols, None);
     } else if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if resp.hovered() {
+        if picked {
+            painter.rect_filled(rect, CornerRadius::same(6), ACCENT.linear_multiply(0.35));
+        } else if resp.hovered() {
             painter.rect_filled(rect, CornerRadius::same(6), PANEL_2);
         }
         let icon = Rect::from_min_size(rect.min + Vec2::new(12.0, 10.0), Vec2::new(24.0, 18.0));
@@ -1039,8 +1043,10 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
     drop_target(ui, &resp, rect, &f.path, acts);
     let resp = resp.on_hover_text(format!("{}
 {}", f.name, f.path.display()));
-    if resp.clicked() {
+    if resp.double_clicked() {
         acts.push(LibAction::Navigate(f.path.clone()));
+    } else if resp.clicked() {
+        acts.push(LibAction::PickFile(f.path.clone()));
     }
     resp.context_menu(|ui| {
         if ui.button(t("Opna", "Open")).clicked() {

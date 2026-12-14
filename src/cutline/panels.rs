@@ -903,8 +903,9 @@ fn mask_panel(app: &mut App, ui: &mut egui::Ui) {
     section(ui, tt("Mask"));
     let help = match &mask {
         None => tt("Click in the picture to add points. Click and drag to make a curve. Click the first point to close the mask: only what is inside it is shown."),
+        Some(m) if m.split.is_some() => tt("Compare: drag the line across the picture. This clip shows on one side of it and the clip below it on the timeline on the other. Drag the round handle to tilt the line."),
         Some(m) if !m.closed => tt("Keep clicking to add points (drag for a curve), or click on the line to add one in between. Click the first point to close the mask."),
-        Some(_) => tt("Click on the line to add a point. Drag points or handles to change the shape. Double-click a point: sharp corner / smooth curve. Right-click a point to remove it. Alt + drag a handle to break the curve."),
+        Some(_) => tt("Click on the line to add a point. Drag points or handles to change the shape. Shift + click selects several points to move together. Double-click a point: sharp corner / smooth curve. Right-click a point to remove it. Alt + drag a handle to break the curve."),
     };
     ui.label(RichText::new(help).size(11.0).color(theme::TEXT_DIM));
     ui.add_space(6.0);
@@ -917,6 +918,7 @@ fn mask_panel(app: &mut App, ui: &mut egui::Ui) {
                 c.mask = Some(Mask { feather: keep.0, invert: keep.1, ..Mask::rectangle() });
             }
             app.mask_point = None;
+            app.mask_sel.clear();
         }
         if ui.button(tt("Ellipse")).clicked() {
             app.checkpoint();
@@ -925,18 +927,60 @@ fn mask_panel(app: &mut App, ui: &mut egui::Ui) {
                 c.mask = Some(Mask { feather: keep.0, invert: keep.1, ..Mask::ellipse() });
             }
             app.mask_point = None;
+            app.mask_sel.clear();
         }
     });
+    // Samanburðarmaski: lína sem er dregin yfir myndina (klippan öðrum megin, sú fyrir neðan hinum megin)
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tt("Or")).size(12.0).color(theme::TEXT_DIM));
+        let on = mask.as_ref().map(|m| m.split.is_some()).unwrap_or(false);
+        if ui
+            .selectable_label(on, tt("Compare (split line)"))
+            .on_hover_text(tt("A line across the picture: this clip on one side, the clip below it on the timeline on the other. Drag the line to wipe between them."))
+            .clicked()
+            && !on
+        {
+            app.checkpoint();
+            let keep = mask.as_ref().map(|m| (m.feather, m.invert)).unwrap_or((0.0, false));
+            if let Some(c) = app.project.clip_mut(id) {
+                c.mask = Some(Mask { feather: keep.0, invert: keep.1, ..Mask::split() });
+            }
+            app.mask_point = None;
+            app.mask_sel.clear();
+        }
+    });
+    if app.project.tracks.iter().position(|t| t.clips.iter().any(|c| c.id == id)) == Some(0) && mask.as_ref().map(|m| m.split.is_some()).unwrap_or(false) {
+        ui.label(RichText::new(tt("Tip: put this clip on an overlay track above another clip to compare the two.")).size(11.0).color(theme::DANGER));
+    }
     let Some(_) = mask else { return };
     edit_clip(app, ui, |ui, c, _| {
         let Some(m) = c.mask.as_mut() else { return false };
+        if let Some(mut s) = m.split {
+            // staða og halli línunnar (líka hægt að draga í myndinni)
+            let mut pos = s.pos[0] * 100.0;
+            if slider_row(ui, tt("Position"), &mut pos, 0.0..=100.0, " %", 0).changed() {
+                s.pos = [pos / 100.0, 0.5];
+            }
+            slider_row(ui, tt("Tilt"), &mut s.angle, -90.0..=90.0, "°", 0).on_hover_text(tt("0° = upright line, 90° = level line"));
+            if Some(s) != m.split {
+                m.split = Some(s);
+                m.sync_split();
+            }
+        }
         slider_row(ui, tt("Feather"), &mut m.feather, 0.0..=300.0, " px", 0).on_hover_text(tt("Soft edge: how far the mask fades out"));
         ui.horizontal(|ui| {
-            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(tt("Invert")).size(12.0).color(theme::TEXT_DIM)));
-            ui.checkbox(&mut m.invert, "").on_hover_text(tt("Show everything except what is inside the mask"));
+            let (label, tip) = if m.split.is_some() {
+                (tt("Swap sides"), tt("Show this clip on the other side of the line"))
+            } else {
+                (tt("Invert"), tt("Show everything except what is inside the mask"))
+            };
+            ui.add_sized([86.0, 22.0], egui::Label::new(RichText::new(label).size(12.0).color(theme::TEXT_DIM)));
+            ui.checkbox(&mut m.invert, "").on_hover_text(tip);
         });
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("{} points{}", m.points.len(), if m.closed { "" } else { " — not closed yet" })).size(11.0).color(theme::TEXT_FAINT));
+        if m.split.is_none() {
+            ui.label(RichText::new(format!("{} points{}", m.points.len(), if m.closed { "" } else { " — not closed yet" })).size(11.0).color(theme::TEXT_FAINT));
+        }
         ui.add_space(4.0);
         if ui.button(tt("Remove mask")).clicked() {
             c.mask = None;

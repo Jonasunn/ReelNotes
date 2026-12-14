@@ -425,11 +425,24 @@ pub struct Mask {
     pub feather: f32,
     /// Snúa við: allt sést nema það sem er innan maskans.
     pub invert: bool,
+    /// Samanburðarmaski: bein lína yfir myndina; klippan sést öðrum megin við hana og
+    /// klippan fyrir neðan á tímalínunni hinum megin. `points` eru reiknaðir úr þessu.
+    #[serde(default)]
+    pub split: Option<Split>,
+}
+
+/// Lína samanburðarmaskans, í hnitum myndarinnar (0..1).
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Split {
+    /// Punktur sem línan fer í gegnum.
+    pub pos: [f32; 2],
+    /// Halli í gráðum: 0 = lóðrétt lína (klippan sést hægra megin), 90 = lárétt.
+    pub angle: f32,
 }
 
 impl Default for Mask {
     fn default() -> Self {
-        Mask { points: vec![], closed: false, feather: 0.0, invert: false }
+        Mask { points: vec![], closed: false, feather: 0.0, invert: false, split: None }
     }
 }
 
@@ -452,6 +465,29 @@ impl Mask {
             MaskPoint { p: [0.5, 0.5 - r], h_in: [-k, 0.0], h_out: [k, 0.0] },
         ];
         Mask { points: pts, closed: true, ..Default::default() }
+    }
+    /// Samanburðarmaski: lóðrétt lína fyrir miðju, klippan sést hægra megin.
+    pub fn split() -> Mask {
+        let mut m = Mask { split: Some(Split { pos: [0.5, 0.5], angle: 0.0 }), ..Default::default() };
+        m.sync_split();
+        m
+    }
+    /// Stefna línunnar og þverstefnan (sú hlið sem sést) fyrir samanburðarmaska.
+    pub fn split_dirs(s: &Split) -> ([f32; 2], [f32; 2]) {
+        let a = s.angle.to_radians();
+        // a = 0: línan liggur lóðrétt (niður), sýnilega hliðin er til hægri
+        ([a.sin(), a.cos()], [a.cos(), -a.sin()])
+    }
+    /// Reiknar punkta maskans úr línunni: stór ferhyrningur öðrum megin við hana
+    /// (nær langt út fyrir myndina, svo aðeins línan sjálf sker hana).
+    pub fn sync_split(&mut self) {
+        let Some(s) = self.split else { return };
+        let (d, n) = Mask::split_dirs(&s);
+        let l = 4.0;
+        let c = s.pos;
+        let at = |u: f32, v: f32| MaskPoint::corner(c[0] + d[0] * u + n[0] * v, c[1] + d[1] * u + n[1] * v);
+        self.points = vec![at(-l, 0.0), at(l, 0.0), at(l, l), at(-l, l)];
+        self.closed = true;
     }
     /// Lína maskans sem margir beinir bútar (hnit 0..1), `steps` á hvern Bezier-bút.
     pub fn flatten(&self, steps: usize) -> Vec<[f32; 2]> {

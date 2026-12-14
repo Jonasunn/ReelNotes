@@ -581,6 +581,28 @@ mod mask_tests {
     }
 
     #[test]
+    fn split_mask_shows_one_side() {
+        let m = Mask::split();
+        let a = mask_alpha(&m, 100, 40, 0.0, false).unwrap();
+        // lína fyrir miðju: vinstri helmingur hverfur, hægri sést
+        assert_eq!(a[20 * 100 + 10], 0);
+        assert_eq!(a[20 * 100 + 90], 255);
+        let mut moved = Mask::split();
+        moved.split.as_mut().unwrap().pos = [0.8, 0.5];
+        moved.invert = true;
+        moved.sync_split();
+        let b = mask_alpha(&moved, 100, 40, 0.0, false).unwrap();
+        assert_eq!(b[20 * 100 + 70], 255, "swapped: left of the line shows");
+        assert_eq!(b[20 * 100 + 95], 0);
+        // lárétt lína: neðri hlutinn sést (90°)
+        let mut level = Mask::split();
+        level.split.as_mut().unwrap().angle = 90.0;
+        level.sync_split();
+        let c = mask_alpha(&level, 40, 100, 0.0, false).unwrap();
+        assert_ne!(c[10 * 40 + 20], c[90 * 40 + 20]);
+    }
+
+    #[test]
     fn open_mask_does_nothing() {
         let m = Mask { points: vec![MaskPoint::corner(0.1, 0.1), MaskPoint::corner(0.9, 0.1), MaskPoint::corner(0.5, 0.9)], closed: false, ..Default::default() };
         assert!(mask_alpha(&m, 10, 10, 0.0, false).is_none());

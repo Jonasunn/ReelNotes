@@ -66,7 +66,7 @@ pub fn tool_button(ui: &mut egui::Ui, icon: &str, tip: &str, enabled: bool, acti
 
 fn ruler_step(zoom: f32) -> (f64, usize) {
     // (major step seconds, minor divisions)
-    let steps: [(f64, usize); 14] = [
+    let steps: [(f64, usize); 17] = [
         (2.0 / 30.0, 2),
         (5.0 / 30.0, 5),
         (10.0 / 30.0, 2),
@@ -81,13 +81,17 @@ fn ruler_step(zoom: f32) -> (f64, usize) {
         (120.0, 4),
         (300.0, 5),
         (600.0, 6),
+        // löng verkefni (heil bíómynd) alveg út
+        (1200.0, 4),
+        (1800.0, 6),
+        (3600.0, 6),
     ];
     for s in steps {
         if s.0 as f32 * zoom >= 90.0 {
             return s;
         }
     }
-    (1200.0, 4)
+    (7200.0, 4)
 }
 
 fn ruler_label(t: f64, step: f64) -> String {
@@ -155,19 +159,24 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui) {
     }
     // right side
     let mut right = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(10.0, 5.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    // Lengst út (sleðinn vinstra megin, − eða Alt + skrunhjól) sést öll tímalínan.
     if tool_button(&mut right, "fit", tt("Fit timeline to window"), true, false) {
-        let w = (bar.width() - HEADER_W - 60.0).max(100.0);
-        app.zoom = (w / app.project.duration().max(1.0) as f32).clamp(2.0, 600.0);
+        app.zoom = app.min_zoom;
         app.scroll_x = 0.0;
     }
     if tool_button(&mut right, "zoom_in", tt("Zoom in (Ctrl+=)"), true, false) {
-        app.zoom = (app.zoom * 1.25).min(600.0);
+        app.zoom_by(1.25);
     }
-    let mut lz = app.zoom.ln();
-    right.add(egui::Slider::new(&mut lz, 2f32.ln()..=600f32.ln()).show_value(false));
-    app.zoom = lz.exp();
+    let max_zoom = 600f32.max(app.min_zoom);
+    let mut lz = app.zoom.clamp(app.min_zoom, max_zoom).ln();
+    let before = lz;
+    right.add(egui::Slider::new(&mut lz, app.min_zoom.ln()..=max_zoom.ln()).show_value(false));
+    if lz != before {
+        app.zoom = lz.exp();
+        app.zoom_by(1.0);
+    }
     if tool_button(&mut right, "zoom_out", tt("Zoom out (Ctrl+-)"), true, false) {
-        app.zoom = (app.zoom / 1.25).max(2.0);
+        app.zoom_by(1.0 / 1.25);
     }
     right.add_space(6.0);
     if tool_button(&mut right, "snap", if app.snapping { tt("Auto snapping: on") } else { tt("Auto snapping: off") }, true, app.snapping) {
@@ -201,7 +210,16 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     let x_of = |t: f64, sx: f32| lane_left + 12.0 + t as f32 * zoom - sx;
     // hversu langt má skruna: til enda verkefnisins og hálfan glugga í viðbót
     let view_w = (area.right() - lane_left).max(1.0);
-    let content_w = app.project.duration() as f32 * zoom + 12.0 + view_w * 0.5;
+    // Minnsti aðdráttur = öll tímalínan kemst fyrir (með smá spássíu); tómt verkefni: 10 sek.
+    let fit = ((view_w - 12.0 - 28.0).max(60.0) / app.project.duration().max(10.0) as f32).min(600.0);
+    app.min_zoom = fit;
+    if app.zoom < fit {
+        app.zoom = fit;
+        app.scroll_x = 0.0;
+    }
+    // (alveg út er ekkert auka pláss aftast: skrunstikan fyllir þá alla breiddina)
+    let at_min = zoom <= app.min_zoom * 1.001;
+    let content_w = app.project.duration() as f32 * zoom + 12.0 + if at_min { 0.0 } else { view_w * 0.5 };
     let max_scroll = (content_w - view_w).max(0.0);
 
     // input: wheel
@@ -225,11 +243,13 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         };
         if factor != 1.0 {
             let old = app.zoom;
-            app.zoom = (app.zoom * factor).clamp(2.0, 600.0);
+            app.zoom = (app.zoom * factor).clamp(app.min_zoom, 600f32.max(app.min_zoom));
             if let Some(p) = ctx.pointer_hover_pos() {
                 let t = (p.x - lane_left - 12.0 + app.scroll_x) / old;
                 app.scroll_x = (t * app.zoom - (p.x - lane_left - 12.0)).max(0.0);
             }
+            // alveg út: allt sést, frá byrjun
+            app.zoom_by(1.0);
         } else if shift || content_h <= avail_h {
             app.scroll_x = (app.scroll_x - delta.y - delta.x).max(0.0);
         } else {
@@ -239,6 +259,10 @@ fn tracks(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     if content_h <= avail_h {
         app.scroll_y = 0.0;
+    }
+    // Alveg út: öll tímalínan sést, svo það er ekkert til hliðar að skruna að.
+    if app.zoom <= app.min_zoom * 1.001 {
+        app.scroll_x = 0.0;
     }
     // follow the playhead while playing
     if app.playing {
