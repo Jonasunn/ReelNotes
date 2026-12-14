@@ -29,6 +29,7 @@ fn is(en: &str) -> Option<&'static str> {
         "Transition" => "Umskipti",
         "Filters" => "Síur",
         "Adjust" => "Litir",
+        "Web videos" => "Vefmyndbönd",
         "Details" => "Upplýsingar",
         "Video" => "Mynd",
         "Mask" => "Maski",

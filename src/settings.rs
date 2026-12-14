@@ -89,6 +89,13 @@ pub struct Settings {
     /// Fólk sem hefur sést á netinu eða skipst á pingum við mig: hægt að pinga það síðar,
     /// líka þegar það er ekki með ReelNotes opið.
     pub known_people: Vec<String>,
+    /// Safnið sýnir allar skrár (ekki bara myndbönd og myndir).
+    pub lib_all_files: bool,
+    /// Safnið sem tafla eins og „Details“ í Explorer (Nafn, Breytt, Tegund, Stærð).
+    pub lib_details: bool,
+    /// Röðun í töflunni: 0 nafn, 1 breytt, 2 tegund, 3 stærð.
+    pub lib_sort: u8,
+    pub lib_sort_desc: bool,
 }
 
 pub const NOTE_FONT_MIN: f32 = 8.0;
@@ -132,6 +139,10 @@ impl Default for Settings {
             auto_update_check: false,
             pings_dismissed: Vec::new(),
             known_people: Vec::new(),
+            lib_all_files: false,
+            lib_details: false,
+            lib_sort: 0,
+            lib_sort_desc: false,
         }
     }
 }

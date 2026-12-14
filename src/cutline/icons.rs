@@ -159,6 +159,23 @@ pub fn draw(p: &Painter, r: Rect, name: &str, col: Color32) {
                 p.circle_filled(c + vec2(s * x, s * y), s * 0.18, col);
             }
         }
+        // Vefmyndbönd: hnöttur með ör niður
+        "web" => {
+            let g = c + vec2(-s * 0.15, -s * 0.15);
+            let gr = s * 0.65;
+            p.circle_stroke(g, gr, st);
+            p.line_segment([g + vec2(-gr, 0.0), g + vec2(gr, 0.0)], st);
+            let mut mer = arc(g, gr, -PI / 2.0, PI / 2.0, 10);
+            for q in mer.iter_mut() {
+                q.x = g.x + (q.x - g.x) * 0.45;
+            }
+            p.add(Shape::line(mer.clone(), st));
+            p.add(Shape::line(mer.iter().map(|q| pos2(2.0 * g.x - q.x, q.y)).collect(), st));
+            let a = c + vec2(s * 0.6, s * 0.25);
+            p.circle_filled(a + vec2(0.0, s * 0.15), s * 0.48, Color32::from_rgb(0x1E, 0x20, 0x24));
+            p.line_segment([a + vec2(0.0, -s * 0.2), a + vec2(0.0, s * 0.2)], Stroke::new(1.8, col));
+            arrow_head(p, a + vec2(0.0, s * 0.5), vec2(0.0, 1.0), s * 0.32, col);
+        }
         "plus" => {
             p.line_segment([c + vec2(-s * 0.6, 0.0), c + vec2(s * 0.6, 0.0)], Stroke::new(1.8, col));
             p.line_segment([c + vec2(0.0, -s * 0.6), c + vec2(0.0, s * 0.6)], Stroke::new(1.8, col));

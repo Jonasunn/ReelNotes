@@ -306,6 +306,8 @@ pub struct RynirApp {
     pub delete_confirm: Option<PathBuf>,
     /// Margar skrár valdar í safninu (Shift = allar á milli, Ctrl = bæta við / taka af).
     pub lib_multi: Vec<PathBuf>,
+    /// Önnur skrá (ekki myndband/mynd) sem var smellt á í safninu („Allar skrár“).
+    pub lib_file_pick: Option<PathBuf>,
     /// Skráin sem Shift-val miðast við.
     pub lib_anchor: Option<PathBuf>,
     /// Röð skránna í listanum (síðasta teikning), fyrir Shift-val.
@@ -370,6 +372,11 @@ impl RynirApp {
         }
         if let Some(l) = args.lang {
             settings.language = l;
+        }
+        // Prófun: RYNIR_TEST_LIBVIEW="details,all" (eða "list,media") velur útlit safnsins.
+        if let Ok(v) = std::env::var("RYNIR_TEST_LIBVIEW") {
+            settings.lib_details = v.contains("details");
+            settings.lib_all_files = v.contains("all");
         }
         // Prófun: RYNIR_TEST_FFMPEG_DIR=<mappa> notar ffmpeg úr þessari möppu.
         let ff_dir = std::env::var("RYNIR_TEST_FFMPEG_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| settings.ffmpeg_dir.clone());
@@ -488,6 +495,7 @@ impl RynirApp {
             lib_select_scroll: false,
             delete_confirm: None,
             lib_multi: Vec::new(),
+            lib_file_pick: None,
             lib_anchor: None,
             lib_order: Vec::new(),
             lib_order_prev: Vec::new(),
@@ -2800,6 +2808,7 @@ impl eframe::App for RynirApp {
                 }
             }
         }
+        let mut web_got: Vec<PathBuf> = Vec::new();
         if let Some(ed) = &mut self.editor {
             // ffmpeg sem fannst (eða var valið í Stillingum síðar) gildir líka í klippiflipanum
             if let Some(t) = &self.tools {
@@ -2808,11 +2817,22 @@ impl eframe::App for RynirApp {
             let root = self.settings.shared_folder.trim();
             ed.shared_root = (!root.is_empty()).then(|| PathBuf::from(root));
             ed.default_dir = self.lib_dir.clone().filter(|d| !crate::drives::is_computer(d));
+            // Vefmyndbönd halda áfram þótt annar flipi sé opinn; nýjar skrár birtast í safninu.
+            ed.web.poll(ctx);
+            web_got = std::mem::take(&mut ed.web.finished);
             // „Vista“ eða „Ekki vista“ valið í lokaspurningunni: loka núna.
             if ed.close_ok && !ed.close_sent {
                 ed.close_sent = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+        }
+        if !web_got.is_empty() {
+            let n = web_got.len();
+            self.say(if n == 1 { crate::i18n::t("Vefmyndband sótt", "Web video downloaded").to_string() } else { crate::tf!("{n} vefmyndbönd sótt", "{n} web videos downloaded") });
+            self.list_rx = None;
+            self.start_list(ctx);
+            self.lib_rx = None;
+            self.start_scan(ctx);
         }
         // Myndband úr safninu dregið út fyrir gluggann í klippiflipanum: afhent stýrikerfinu.
         if egui::DragAndDrop::has_payload_of_type::<crate::edit::LibDrag>(ctx) {

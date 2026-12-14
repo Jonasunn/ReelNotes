@@ -24,11 +24,13 @@ pub enum LeftTab {
     Transitions,
     Filters,
     Adjustment,
+    /// Vefmyndbönd: sækja myndband af YouTube, TikTok o.fl. í opnu möppuna.
+    Web,
 }
 
 impl LeftTab {
     // (enginn Media-flipi: myndbönd eru dregin beint á tímalínuna úr safninu lengst til vinstri)
-    pub const ALL: [LeftTab; 7] = [
+    pub const ALL: [LeftTab; 8] = [
         LeftTab::Audio,
         LeftTab::Text,
         LeftTab::Stickers,
@@ -36,6 +38,7 @@ impl LeftTab {
         LeftTab::Transitions,
         LeftTab::Filters,
         LeftTab::Adjustment,
+        LeftTab::Web,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -47,6 +50,7 @@ impl LeftTab {
             LeftTab::Transitions => tt("Transition"),
             LeftTab::Filters => tt("Filters"),
             LeftTab::Adjustment => tt("Adjust"),
+            LeftTab::Web => tt("Web videos"),
         }
     }
 }
@@ -183,6 +187,8 @@ pub struct App {
     pub shared_root: Option<PathBuf>,
     /// Folder the save dialog starts in when nothing better is known (the library folder).
     pub default_dir: Option<PathBuf>,
+    /// Vefmyndbönd sem verið er að sækja.
+    pub web: crate::webdl::WebDl,
 }
 
 /// What to do after the "unsaved changes" question.
@@ -224,6 +230,7 @@ pub fn adj_hash(a: &Adjust) -> u64 {
 impl App {
     pub fn new(autosave_path: Option<PathBuf>, data_dir: PathBuf) -> App {
         let captions = crate::cutline::captions::CaptionUi::load(&data_dir);
+        let captions_dir = data_dir.clone();
         let screenshot: Option<PathBuf> = None;
         let (loader_tx, loader_rx) = channel();
         let videos = std::env::var("USERPROFILE")
@@ -297,6 +304,7 @@ impl App {
             close_sent: false,
             shared_root: None,
             default_dir: None,
+            web: crate::webdl::WebDl::new(captions_dir.clone()),
         };
         // Pick up the edit that was open last time, and which project file it belongs to.
         let saved = app.autosave_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
@@ -317,6 +325,11 @@ impl App {
             }
         }
         app.dirty = app.compute_dirty();
+        // Prófun: RYNIR_TEST_WEB=<slóð> opnar Vefmyndbönd-flipann með slóðina í reitnum.
+        if let Ok(u) = std::env::var("RYNIR_TEST_WEB") {
+            app.left_tab = LeftTab::Web;
+            app.web.url = u;
+        }
         app
     }
 

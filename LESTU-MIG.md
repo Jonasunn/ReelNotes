@@ -50,6 +50,10 @@
   **Þjappa fyrir Púls Media**. Ef ReelNotes er þegar opið fer skráin þangað (enginn nýr
   gluggi). Á Windows 11 eru þeir undir *Sýna fleiri valkosti* (Shift+F10). Á Mac er þetta
   ekki komið enn.
+* **Hvað sést og hvernig:** undir leitarreitnum velur þú **Margmiðlun** (bara myndbönd og
+  myndir) eða **Allar skrár**, og **Listi** (smámyndir og staða) eða **Nánar** (tafla eins og
+  „Details“ í Explorer: Nafn, Breytt, Tegund, Stærð). Smelltu á dálkheiti til að raða, aftur til
+  að snúa röðinni við. Tvísmellur á aðra skrá opnar hana í forritinu sem Windows/Mac velur.
 * **Velja margar skrár:** Ctrl + smellur bætir skrá við (eða tekur af), Shift + smellur velur
   allar skrár á milli. Hægrismelltu á eina þeirra → *Þjappa N myndböndum* eða *Eyða N skrám…*;
   Delete eyðir þeim líka öllum (spyr fyrst).
@@ -97,6 +101,11 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    Lögin fylgja myndbandinu ef það er fært. (Á stórum bíómyndum tekur smástund að lesa þetta.)
 2. Efst í klippiflipanum eru flokkarnir **Audio, Text, Stickers, Effects, Transition,
    Filters, Adjust**: smelltu á hlut eða dragðu hann á tímalínuna.
+   Síðasti flokkurinn, **Vefmyndbönd**, sækir myndbönd af netinu: límdu slóð (YouTube, TikTok,
+   Vimeo, Instagram, Facebook o.fl., ein eða fleiri), veldu gæði og smelltu á *Sækja*. Myndbandið
+   fer í möppuna sem er opin í safninu og birtist þar þegar það er komið. Notað er sama tól og
+   Stacher notar (yt-dlp); ef það er ekki á tölvunni er það sótt sjálfkrafa í fyrsta skipti.
+   Sæktu aðeins efni sem þú eða vinnustaðurinn hefur leyfi til að nota.
 3. Dragðu búta til á tímalínunni og dragðu enda til að stytta. **Alt + skrunhjól** (eða Ctrl + skrunhjól) þysjar tímalínuna inn og út um staðinn undir
    músinni. **Ctrl+B** sker við
    spilunarlínuna, **Delete** eyðir, Ctrl+Z / Ctrl+Shift+Z afturkalla / endurtaka,

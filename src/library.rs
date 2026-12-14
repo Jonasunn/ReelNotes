@@ -1,7 +1,9 @@
 //! Safnið: öll myndbönd í sameiginlegu möppunni (og undirmöppum), með stöðu hvers og eins.
 
 use crate::review::{summarize_video, video_key, ReviewState, Summary, REVIEW_DIR_NAME};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Clone)]
 pub struct LibItem {
@@ -13,6 +15,8 @@ pub struct LibItem {
     pub summary: Summary,
     /// Stærð skrárinnar í bætum.
     pub size: u64,
+    /// Hvenær skránni var síðast breytt (dálkurinn „Breytt“ í Nánar-sýn).
+    pub modified: Option<SystemTime>,
 }
 
 impl LibItem {
@@ -61,8 +65,10 @@ fn walk(root: &Path, key_root: Option<&Path>, dir: &Path, depth: usize, me: &str
                 .map(|d| d.display().to_string().replace('\\', "/"))
                 .unwrap_or_default();
             let key = key_for(&p, key_root);
-            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push(LibItem { path: p, name, folder, key, summary, size });
+            let meta = e.metadata().ok();
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified = meta.and_then(|m| m.modified().ok());
+            out.push(LibItem { path: p, name, folder, key, summary, size, modified });
         }
     }
 }
@@ -97,11 +103,24 @@ pub struct FolderEntry {
     pub name: String,
 }
 
-/// Innihald einnar möppu: undirmöppur og myndbönd (ekki undirmöppur þeirra).
+/// Skrá sem er hvorki myndband né mynd (sést þegar „Allar skrár“ er valið).
+#[derive(Clone)]
+pub struct OtherFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+/// Innihald einnar möppu: undirmöppur, myndbönd og myndir, og aðrar skrár (ekki undirmöppur þeirra).
 pub struct Listing {
     pub dir: PathBuf,
     pub folders: Vec<FolderEntry>,
     pub videos: Vec<LibItem>,
+    /// Allar aðrar skrár í möppunni.
+    pub others: Vec<OtherFile>,
+    /// Hvenær hverri undirmöppu var breytt.
+    pub folder_times: HashMap<PathBuf, SystemTime>,
     pub error: Option<String>,
 }
 
@@ -116,14 +135,16 @@ fn hidden_name(name: &str) -> bool {
 pub fn list_dir(dir: PathBuf, root: Option<PathBuf>, me: String) -> Listing {
     // „Þessi tölva“: drifin eru „möppurnar“.
     if crate::drives::is_computer(&dir) {
-        return Listing { dir, folders: crate::drives::list(), videos: Vec::new(), error: None };
+        return Listing { dir, folders: crate::drives::list(), videos: Vec::new(), others: Vec::new(), folder_times: HashMap::new(), error: None };
     }
     let mut folders = Vec::new();
     let mut videos = Vec::new();
+    let mut others = Vec::new();
+    let mut folder_times = HashMap::new();
     let rd = match std::fs::read_dir(&dir) {
         Ok(rd) => rd,
         Err(e) => {
-            return Listing { dir, folders, videos, error: Some(e.to_string()) };
+            return Listing { dir, folders, videos, others, folder_times, error: Some(e.to_string()) };
         }
     };
     let root_ref = root.as_deref();
@@ -135,18 +156,44 @@ pub fn list_dir(dir: PathBuf, root: Option<PathBuf>, me: String) -> Listing {
         }
         // Flýtileiðir á netdrifum geta vísað á möppur; fylgjum þeim.
         let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false) || (e.file_type().map(|t| t.is_symlink()).unwrap_or(false) && p.is_dir());
+        let meta = e.metadata().ok();
+        let modified = meta.as_ref().and_then(|m| m.modified().ok());
         if is_dir {
+            if let Some(t) = modified {
+                folder_times.insert(p.clone(), t);
+            }
             folders.push(FolderEntry { path: p, name });
         } else if crate::media::is_reviewable(&p) {
             let summary = summarize_video(&p, root_ref, &me);
             let key = key_for(&p, root_ref);
-            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-            videos.push(LibItem { path: p, name, folder: String::new(), key, summary, size });
+            let size = meta.map(|m| m.len()).unwrap_or(0);
+            videos.push(LibItem { path: p, name, folder: String::new(), key, summary, size, modified });
+        } else if !is_system_file(&name) {
+            let size = meta.map(|m| m.len()).unwrap_or(0);
+            others.push(OtherFile { path: p, name, size, modified });
         }
     }
     folders.sort_by_key(|f| natural_key(&f.name));
     videos.sort_by_key(|v| natural_key(&v.name));
-    Listing { dir, folders, videos, error: None }
+    others.sort_by_key(|v| natural_key(&v.name));
+    Listing { dir, folders, videos, others, folder_times, error: None }
+}
+
+/// Kerfisskrár sem Explorer og Finder fela líka.
+fn is_system_file(name: &str) -> bool {
+    let l = name.to_lowercase();
+    l == "desktop.ini" || l == "thumbs.db" || l == ".ds_store"
+}
+
+/// Tegund skrár eins og í Explorer („MKV-skrá“ / „MKV File“, „Skráarmappa“ / „File folder“).
+pub fn type_label(path: &Path, is_dir: bool) -> String {
+    if is_dir {
+        return crate::i18n::t("Skráarmappa", "File folder").to_string();
+    }
+    match path.extension().map(|e| e.to_string_lossy().to_uppercase()) {
+        Some(e) if !e.is_empty() => crate::tf!("{e}-skrá", "{e} File"),
+        _ => crate::i18n::t("Skrá", "File").to_string(),
+    }
 }
 
 /// Röðun eins og í Explorer: „klippa 2“ á undan „klippa 10“.

@@ -220,6 +220,226 @@ enum LibAction {
     /// Hreint afrit af mynd án lýsigagna (eins og Myndahreinsir).
     CleanMeta(PathBuf),
     CompressDialog(PathBuf),
+    /// Opna skrá í forritinu sem stýrikerfið velur (aðrar skrár en myndbönd).
+    OpenSystem(PathBuf),
+    /// Smellt á aðra skrá: hún er valin (lituð).
+    PickFile(PathBuf),
+}
+
+/// Hæð línu í Nánar-sýninni.
+const DROW_H: f32 = 24.0;
+
+/// Dálkar Nánar-sýnarinnar (eins og „Details“ í Explorer): x-staða og breidd hvers.
+#[derive(Clone, Copy)]
+struct Cols {
+    left: f32,
+    name_w: f32,
+    date: Option<(f32, f32)>,
+    kind: Option<(f32, f32)>,
+    size: (f32, f32),
+}
+
+impl Cols {
+    fn new(left: f32, width: f32) -> Cols {
+        let size_w = 74.0;
+        let date_w = 112.0;
+        let kind_w = 84.0;
+        // mjótt spjald: tegund hverfur fyrst, svo dagsetningin
+        let show_kind = width >= 440.0;
+        let show_date = width >= 320.0;
+        let fixed = size_w + if show_date { date_w } else { 0.0 } + if show_kind { kind_w } else { 0.0 };
+        let name_w = (width - fixed).max(80.0);
+        let mut x = left + name_w;
+        let date = show_date.then(|| {
+            let d = (x, date_w);
+            x += date_w;
+            d
+        });
+        let kind = show_kind.then(|| {
+            let k = (x, kind_w);
+            x += kind_w;
+            k
+        });
+        Cols { left, name_w, date, kind, size: (x, size_w) }
+    }
+}
+
+/// Hvers konar skrá er í línunni (fyrir litla táknið).
+#[derive(Clone, Copy, PartialEq)]
+enum FileKind {
+    Video,
+    Picture,
+    Other,
+}
+
+/// Lítið skráartákn: filmubútur, mynd eða blað.
+fn draw_file_icon(p: &egui::Painter, r: Rect, kind: FileKind) {
+    match kind {
+        FileKind::Video => {
+            p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(0x4A, 0x7F, 0xC1));
+            let tri = vec![
+                Pos2::new(r.center().x - 2.5, r.center().y - 3.5),
+                Pos2::new(r.center().x + 3.5, r.center().y),
+                Pos2::new(r.center().x - 2.5, r.center().y + 3.5),
+            ];
+            p.add(egui::Shape::convex_polygon(tri, Color32::WHITE, Line::NONE));
+        }
+        FileKind::Picture => {
+            p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(0x3E, 0x9E, 0x7A));
+            let hill = vec![
+                Pos2::new(r.left() + 2.0, r.bottom() - 2.0),
+                Pos2::new(r.left() + r.width() * 0.45, r.top() + r.height() * 0.45),
+                Pos2::new(r.right() - 2.0, r.bottom() - 2.0),
+            ];
+            p.add(egui::Shape::convex_polygon(hill, Color32::from_gray(235), Line::NONE));
+            p.circle_filled(Pos2::new(r.right() - 4.0, r.top() + 4.0), 1.6, Color32::from_rgb(0xF5, 0xD0, 0x5E));
+        }
+        FileKind::Other => {
+            let page = Rect::from_center_size(r.center(), Vec2::new(r.height() * 0.8, r.height()));
+            let fold = 4.0;
+            let pts = vec![
+                page.left_top(),
+                Pos2::new(page.right() - fold, page.top()),
+                Pos2::new(page.right(), page.top() + fold),
+                page.right_bottom(),
+                page.left_bottom(),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, Color32::from_gray(215), Line::NONE));
+            p.line_segment([Pos2::new(page.right() - fold, page.top()), Pos2::new(page.right() - fold, page.top() + fold)], Line::new(1.0_f32, Color32::from_gray(140)));
+            p.line_segment([Pos2::new(page.right() - fold, page.top() + fold), Pos2::new(page.right(), page.top() + fold)], Line::new(1.0_f32, Color32::from_gray(140)));
+        }
+    }
+}
+
+/// Dagsetning eins og í Explorer: 14/12/2026 19:15.
+fn fmt_time(t: Option<std::time::SystemTime>) -> String {
+    t.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default()
+}
+
+/// Texti í dálki, styttur með „…“ ef hann kemst ekki fyrir.
+fn cell_text(p: &egui::Painter, x: f32, w: f32, y: f32, text: &str, col: Color32, right: bool) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(12.5), col);
+    job.wrap = egui::text::TextWrapping { max_width: (w - 10.0).max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    let g = p.layout_job(job);
+    let gx = if right { x + w - 8.0 - g.size().x } else { x + 6.0 };
+    p.galley(Pos2::new(gx, y - g.size().y / 2.0), g, col);
+}
+
+/// Ein lína í Nánar-sýninni: tákn og nafn, breytt, tegund og stærð.
+#[allow(clippy::too_many_arguments)]
+fn draw_detail_row(
+    ui: &egui::Ui,
+    rect: Rect,
+    bg: Color32,
+    icon: &dyn Fn(&egui::Painter, Rect),
+    name: &str,
+    time: Option<std::time::SystemTime>,
+    kind: &str,
+    size: Option<u64>,
+    cols: &Cols,
+    mark: Option<(Color32, String)>,
+) {
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(3), bg);
+    let y = rect.center().y;
+    let ir = Rect::from_center_size(Pos2::new(cols.left + 14.0, y), Vec2::new(16.0, 13.0));
+    icon(p, ir);
+    let mut name_w = cols.name_w - 26.0;
+    if let Some((c, txt)) = &mark {
+        // staða myndbandsins: litaður kantur og (opnar athugasemdir) tala aftast í nafnadálkinum
+        p.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), rect.top() + 4.0), Vec2::new(3.0, rect.height() - 8.0)), CornerRadius::same(1), *c);
+        if !txt.is_empty() {
+            let tr = Rect::from_center_size(Pos2::new(cols.left + cols.name_w - 14.0, y), Vec2::new(20.0, 15.0));
+            p.rect_filled(tr, CornerRadius::same(7), *c);
+            p.text(tr.center(), Align2::CENTER_CENTER, txt, FontId::proportional(10.5), Color32::BLACK);
+            name_w -= 24.0;
+        }
+    }
+    cell_text(p, cols.left + 20.0, name_w + 6.0, y, name, Color32::from_gray(228), false);
+    if let Some((x, w)) = cols.date {
+        cell_text(p, x, w, y, &fmt_time(time), TEXT_DIM, false);
+    }
+    if let Some((x, w)) = cols.kind {
+        cell_text(p, x, w, y, kind, TEXT_DIM, false);
+    }
+    if let Some(s) = size {
+        cell_text(p, cols.size.0, cols.size.1, y, &crate::compress::fmt_bytes(s), TEXT_DIM, true);
+    }
+}
+
+/// Fyrirsagnir dálkanna; smellur raðar eftir dálkinum (aftur = öfug röð).
+fn details_header(app: &mut RynirApp, ui: &mut egui::Ui, cols: &Cols) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
+    let mut heads: Vec<(u8, f32, f32, &str, bool)> = vec![(0, cols.left, cols.name_w, t("Nafn", "Name"), false)];
+    if let Some((x, w)) = cols.date {
+        heads.push((1, x, w, t("Breytt", "Date modified"), false));
+    }
+    if let Some((x, w)) = cols.kind {
+        heads.push((2, x, w, t("Tegund", "Type"), false));
+    }
+    heads.push((3, cols.size.0, cols.size.1, t("Stærð", "Size"), true));
+    for (i, (key, x, w, label, right)) in heads.iter().enumerate() {
+        let r = Rect::from_min_size(Pos2::new(*x, rect.top()), Vec2::new(*w, rect.height()));
+        let resp = ui.interact(r, ui.id().with(("details_head", i)), Sense::click());
+        let p = ui.painter();
+        if resp.hovered() {
+            p.rect_filled(r, CornerRadius::same(3), PANEL_2);
+        }
+        let sorted = app.settings.lib_sort == *key;
+        cell_text(p, *x, *w, r.center().y, label, if sorted { Color32::WHITE } else { Color32::from_gray(200) }, *right);
+        if sorted {
+            // lítil ör efst fyrir miðju, eins og í Explorer
+            let c = Pos2::new(r.center().x, r.top() + 3.5);
+            let tri = if app.settings.lib_sort_desc {
+                vec![c + Vec2::new(-3.5, -1.5), c + Vec2::new(3.5, -1.5), c + Vec2::new(0.0, 2.0)]
+            } else {
+                vec![c + Vec2::new(0.0, -1.5), c + Vec2::new(3.5, 2.0), c + Vec2::new(-3.5, 2.0)]
+            };
+            p.add(egui::Shape::convex_polygon(tri, TEXT_DIM, Line::NONE));
+        }
+        if i > 0 {
+            p.line_segment([Pos2::new(*x, r.top() + 4.0), Pos2::new(*x, r.bottom() - 4.0)], Line::new(1.0_f32, Color32::from_gray(70)));
+        }
+        if resp.clicked() {
+            if sorted {
+                app.settings.lib_sort_desc = !app.settings.lib_sort_desc;
+            } else {
+                app.settings.lib_sort = *key;
+                // dagsetning og stærð: nýjast / stærst efst fyrst (eins og í Explorer)
+                app.settings.lib_sort_desc = matches!(key, 1 | 3);
+            }
+        }
+    }
+    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Line::new(1.0_f32, Color32::from_gray(60)));
+}
+
+/// Röðun lína í Nánar-sýn: (nafn, tími, tegund, stærð).
+fn sort_rows<T>(rows: &mut [T], key: u8, desc: bool, f: impl Fn(&T) -> (String, Option<std::time::SystemTime>, String, u64)) {
+    use std::cmp::Ordering;
+    rows.sort_by(|a, b| {
+        let (an, at, ak, asz) = f(a);
+        let (bn, bt, bk, bsz) = f(b);
+        let by_name = || crate::library::natural_key(&an).cmp(&crate::library::natural_key(&bn));
+        let o = match key {
+            1 => at.cmp(&bt).then_with(by_name),
+            2 => ak.to_lowercase().cmp(&bk.to_lowercase()).then_with(by_name),
+            3 => asz.cmp(&bsz).then_with(by_name),
+            _ => by_name(),
+        };
+        if desc {
+            o.reverse()
+        } else if o == Ordering::Equal {
+            Ordering::Equal
+        } else {
+            o
+        }
+    });
+}
+
+/// Ein lína í safninu: myndband/mynd eða önnur skrá (í Nánar-sýn eru þær í einni röð).
+enum FileRow {
+    Media(LibItem),
+    Other(crate::library::OtherFile),
 }
 
 pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -434,6 +654,44 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         "Leitar í þessari möppu og öllum undirmöppum hennar",
         "Searches this folder and all its subfolders",
     ));
+    // Hvað er sýnt (margmiðlun eða allar skrár) og hvernig (listi eða tafla eins og „Details“).
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let small = |s: &str| RichText::new(s.to_string()).size(12.0);
+        if ui
+            .selectable_label(!app.settings.lib_all_files, small(t("Margmiðlun", "Media")))
+            .on_hover_text(t("Aðeins myndbönd og myndir", "Only videos and pictures"))
+            .clicked()
+        {
+            app.settings.lib_all_files = false;
+        }
+        if ui
+            .selectable_label(app.settings.lib_all_files, small(t("Allar skrár", "All files")))
+            .on_hover_text(t("Allar skrár í möppunni, eins og í Explorer", "Every file in the folder, as in Explorer"))
+            .clicked()
+        {
+            app.settings.lib_all_files = true;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .selectable_label(app.settings.lib_details, small(t("Nánar", "Details")))
+                .on_hover_text(t(
+                    "Tafla með nafni, dagsetningu, tegund og stærð, eins og „Details“ í Explorer. Smelltu á dálkheiti til að raða.",
+                    "A table with name, date, type and size, like “Details” in Explorer. Click a column heading to sort.",
+                ))
+                .clicked()
+            {
+                app.settings.lib_details = true;
+            }
+            if ui
+                .selectable_label(!app.settings.lib_details, small(t("Listi", "List")))
+                .on_hover_text(t("Smámyndir og staða hvers myndbands", "Thumbnails and the status of each video"))
+                .clicked()
+            {
+                app.settings.lib_details = false;
+            }
+        });
+    });
     let for_me = app
         .library
         .iter()
@@ -515,7 +773,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     }
                     last_folder = Some(item.folder.clone());
                 }
-                video_row(app, ui, item, current.as_ref(), &mut acts);
+                video_row(app, ui, item, current.as_ref(), &mut acts, None);
             }
         });
     } else {
@@ -531,7 +789,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             if let Some(e) = &l.error {
                 ui.add_space(6.0);
                 ui.label(RichText::new(tf!("Gat ekki opnað möppuna: {e}", "Couldn't open the folder: {e}")).color(OPEN_RED));
-            } else if l.folders.is_empty() && l.videos.is_empty() {
+            } else if l.folders.is_empty() && l.videos.is_empty() && (!app.settings.lib_all_files || l.others.is_empty()) {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(t(
@@ -542,18 +800,46 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 );
             }
         }
-        let folders = listing.map(|l| l.folders.clone()).unwrap_or_default();
+        let mut folders = listing.map(|l| l.folders.clone()).unwrap_or_default();
         let videos = listing.map(|l| l.videos.clone()).unwrap_or_default();
+        let others = if app.settings.lib_all_files { listing.map(|l| l.others.clone()).unwrap_or_default() } else { Vec::new() };
+        let folder_times = listing.map(|l| l.folder_times.clone()).unwrap_or_default();
         let here = cur_dir.clone().filter(|d| !crate::drives::is_computer(d));
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for f in &folders {
-                folder_row(app, ui, f, &mut acts);
+        let details = app.settings.lib_details;
+        let cols = Cols::new(ui.max_rect().left(), ui.available_width() - 10.0);
+        if details {
+            details_header(app, ui, &cols);
+        }
+        // Nánar-sýn: möppur fyrst, svo allar skrár saman, raðað eftir völdum dálki.
+        let (key, desc) = (app.settings.lib_sort, app.settings.lib_sort_desc);
+        let mut files: Vec<FileRow> = videos.iter().cloned().map(FileRow::Media).chain(others.iter().cloned().map(FileRow::Other)).collect();
+        if details {
+            let in_drive_list = cur_dir.as_deref().map(crate::drives::is_computer).unwrap_or(false);
+            if !in_drive_list {
+                sort_rows(&mut folders, key, desc, |f| (f.name.clone(), folder_times.get(&f.path).copied(), String::new(), 0));
             }
-            if !folders.is_empty() && !videos.is_empty() {
+            sort_rows(&mut files, key, desc, |r| match r {
+                FileRow::Media(i) => (i.name.clone(), i.modified, crate::library::type_label(&i.path, false), i.size),
+                FileRow::Other(o) => (o.name.clone(), o.modified, crate::library::type_label(&o.path, false), o.size),
+            });
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if details {
+                // þétt tafla eins og í Explorer
+                ui.spacing_mut().item_spacing.y = 1.0;
+            }
+            for f in &folders {
+                let det = details.then(|| (cols, folder_times.get(&f.path).copied()));
+                folder_row(app, ui, f, &mut acts, det);
+            }
+            if !details && !folders.is_empty() && !files.is_empty() {
                 ui.add_space(4.0);
             }
-            for item in &videos {
-                video_row(app, ui, item, current.as_ref(), &mut acts);
+            for row in &files {
+                match row {
+                    FileRow::Media(item) => video_row(app, ui, item, current.as_ref(), &mut acts, details.then_some(cols)),
+                    FileRow::Other(o) => other_row(app, ui, o, &mut acts, details.then_some(cols)),
+                }
             }
             // Autt svæði fyrir neðan: hægrismella → Ný mappa (eins og í Explorer/Finder)
             if let Some(dir) = &here {
@@ -628,6 +914,11 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             LibAction::Preview(p) => app.open_preview(&p),
             LibAction::CleanMeta(p) => app.clean_metadata(ctx, &p),
             LibAction::CompressDialog(p) => app.open_compress_dialog(&p, ctx),
+            LibAction::OpenSystem(p) => crate::media::open_in_system(&p),
+            LibAction::PickFile(p) => {
+                app.lib_multi.clear();
+                app.lib_file_pick = Some(p);
+            }
         }
     }
 }
@@ -667,9 +958,20 @@ pub fn drag_ghost(ctx: &egui::Context) {
 
 /// Ein mappa í listanum: tákn, nafn og (þegar leitinni í bakgrunni er lokið)
 /// fjöldi myndbanda og opinna athugasemda í henni og undirmöppum hennar.
-fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry, acts: &mut Vec<LibAction>) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
-    if ui.is_rect_visible(rect) {
+fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry, acts: &mut Vec<LibAction>, det: Option<(Cols, Option<std::time::SystemTime>)>) {
+    let h = if det.is_some() { DROW_H } else { 38.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
+    if let Some((cols, time)) = det.filter(|_| ui.is_rect_visible(rect)) {
+        let bg = if resp.hovered() { PANEL_2 } else { Color32::TRANSPARENT };
+        let path = f.path.clone();
+        let icon = move |p: &egui::Painter, r: Rect| {
+            if !draw_place(p, r, &path) {
+                draw_folder(p, r);
+            }
+        };
+        let kind = if crate::drives::label_for(&f.path).is_some() { t("Drif", "Drive").to_string() } else { crate::library::type_label(&f.path, true) };
+        draw_detail_row(ui, rect, bg, &icon, &f.name, time, &kind, None, &cols, None);
+    } else if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if resp.hovered() {
             painter.rect_filled(rect, CornerRadius::same(6), PANEL_2);
@@ -772,17 +1074,35 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
 }
 
 /// Eitt myndband í listanum – sama útlit og áður: smámynd, nafn, staða og merki.
-fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Option<&PathBuf>, acts: &mut Vec<LibAction>) {
+fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Option<&PathBuf>, acts: &mut Vec<LibAction>, det: Option<Cols>) {
     // Myndband sem ping vísaði á („Fara í möppu“) er merkt og flett að því einu sinni.
     let pinged = app.lib_select.as_ref() == Some(&item.path);
     app.lib_order.push(item.path.clone());
     let selected = current == Some(&item.path) || pinged || app.lib_multi.contains(&item.path);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click_and_drag());
+    let h = if det.is_some() { DROW_H } else { 52.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
     if pinged && app.lib_select_scroll {
         resp.scroll_to_me(Some(egui::Align::Center));
         app.lib_select_scroll = false;
     }
-    if ui.is_rect_visible(rect) {
+    if let Some(cols) = det.filter(|_| ui.is_rect_visible(rect)) {
+        let bg = if selected {
+            ACCENT.linear_multiply(0.35)
+        } else if resp.hovered() {
+            PANEL_2
+        } else {
+            Color32::TRANSPARENT
+        };
+        let kind = if crate::metaclean::is_image(&item.path) { FileKind::Picture } else { FileKind::Video };
+        let icon = move |p: &egui::Painter, r: Rect| draw_file_icon(p, r, kind);
+        let st = &item.summary.state;
+        let mark = match st {
+            ReviewState::New => None,
+            ReviewState::Open(n) => Some((state_colour(st), n.to_string())),
+            _ => Some((state_colour(st), String::new())),
+        };
+        draw_detail_row(ui, rect, bg, &icon, &item.name, item.modified, &crate::library::type_label(&item.path, false), Some(item.size), &cols, mark);
+    } else if ui.is_rect_visible(rect) {
         if !app.thumbs.contains_key(&item.path) {
             if let Some(tl) = &app.tools {
                 app.thumbs.insert(item.path.clone(), None);
@@ -909,8 +1229,10 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
     // „Þjappa strax“-hnappur (sjálfgefið Púls). Teiknaður ofan á línuna svo hann fái smellinn.
     let b = Rect::from_center_size(Pos2::new(rect.right() - 46.0, rect.center().y), Vec2::splat(24.0));
     // (myndir eru ekki þjappaðar: enginn hnappur)
-    let bresp = ui.interact(if picture { Rect::NOTHING } else { b }, ui.id().with(("quick_compress", &item.path)), Sense::click());
-    if ui.is_rect_visible(b) && !picture {
+    // (ekki heldur í Nánar-sýn: þar er bara tafla)
+    let no_button = picture || det.is_some();
+    let bresp = ui.interact(if no_button { Rect::NOTHING } else { b }, ui.id().with(("quick_compress", &item.path)), Sense::click());
+    if ui.is_rect_visible(b) && !no_button {
         let running = app.compress.is_running(&item.path);
         let queued = app.compress.is_queued(&item.path);
         let p = ui.painter();
@@ -1076,6 +1398,74 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         ui.separator();
         if ui.button(RichText::new(t("🗑 Eyða…", "🗑 Delete…")).color(OPEN_RED)).clicked() {
             acts.push(LibAction::Delete(item.path.clone()));
+            ui.close_menu();
+        }
+    });
+}
+
+/// Önnur skrá (ekki myndband eða mynd), sýnd þegar „Allar skrár“ er valið.
+/// Smellur velur hana, tvísmellur opnar hana í forritinu sem stýrikerfið velur.
+fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFile, acts: &mut Vec<LibAction>, det: Option<Cols>) {
+    let selected = app.lib_file_pick.as_ref() == Some(&o.path);
+    let h = if det.is_some() { DROW_H } else { 32.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
+    if ui.is_rect_visible(rect) {
+        let bg = if selected {
+            ACCENT.linear_multiply(0.35)
+        } else if resp.hovered() {
+            PANEL_2
+        } else {
+            Color32::TRANSPARENT
+        };
+        let icon = |p: &egui::Painter, r: Rect| draw_file_icon(p, r, FileKind::Other);
+        if let Some(cols) = det {
+            draw_detail_row(ui, rect, bg, &icon, &o.name, o.modified, &crate::library::type_label(&o.path, false), Some(o.size), &cols, None);
+        } else {
+            let p = ui.painter();
+            p.rect_filled(rect, CornerRadius::same(6), bg);
+            icon(p, Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), Vec2::new(18.0, 18.0)));
+            let size = crate::compress::fmt_bytes(o.size);
+            let size_g = p.layout_no_wrap(size, FontId::proportional(11.5), TEXT_DIM);
+            let tx = rect.left() + 38.0;
+            let mut job = egui::text::LayoutJob::simple_singleline(o.name.clone(), FontId::proportional(13.0), Color32::from_gray(200));
+            job.wrap = egui::text::TextWrapping { max_width: (rect.right() - tx - size_g.size().x - 16.0).max(40.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let g = p.layout_job(job);
+            p.galley(Pos2::new(tx, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+            p.galley(Pos2::new(rect.right() - 8.0 - size_g.size().x, rect.center().y - size_g.size().y / 2.0), size_g, TEXT_DIM);
+        }
+    }
+    // Má líka draga út í Explorer/Finder eða önnur forrit
+    if resp.drag_started() {
+        egui::DragAndDrop::set_payload(ui.ctx(), crate::edit::LibDrag(o.path.clone()));
+    }
+    let resp = resp.on_hover_text(format!("{}\n{} · {}", o.path.display(), crate::compress::fmt_bytes(o.size), fmt_time(o.modified)));
+    if resp.double_clicked() {
+        acts.push(LibAction::OpenSystem(o.path.clone()));
+    } else if resp.clicked() {
+        acts.push(LibAction::PickFile(o.path.clone()));
+    }
+    resp.context_menu(|ui| {
+        if ui.button(t("Opna", "Open")).clicked() {
+            acts.push(LibAction::OpenSystem(o.path.clone()));
+            ui.close_menu();
+        }
+        if ui.button(tf!("Sýna í {}", "Show in {}", file_manager())).clicked() {
+            acts.push(LibAction::Reveal(o.path.clone()));
+            ui.close_menu();
+        }
+        if ui.button(t("Afrita slóð", "Copy path")).clicked() {
+            acts.push(LibAction::Copy(o.path.display().to_string()));
+            ui.close_menu();
+        }
+        if let Some(dir) = o.path.parent() {
+            if ui.button(t("📁 Ný mappa…", "📁 New folder…")).clicked() {
+                acts.push(LibAction::NewFolder(dir.to_path_buf()));
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        if ui.button(RichText::new(t("🗑 Eyða…", "🗑 Delete…")).color(OPEN_RED)).clicked() {
+            acts.push(LibAction::Delete(o.path.clone()));
             ui.close_menu();
         }
     });

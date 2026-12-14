@@ -44,6 +44,11 @@ Interface in **English** and **Icelandic**.
 - Export a change list as HTML with frame pictures.
 - Compress videos with ffmpeg presets.
 - Drag videos out of the library into Explorer/Finder, email or other apps.
+- Show only media (videos and pictures) or all files, as a list with thumbnails or as a
+  *Details* table like Explorer (Name, Date modified, Type, Size; click a heading to sort).
+- **Web videos** (in the Edit tab): paste a link from YouTube, TikTok, Vimeo, Instagram and more
+  and the video is downloaded into the open library folder with yt-dlp (found on the computer or
+  downloaded automatically the first time).
 - Select several files with `Ctrl`/`Shift` + click to compress or delete them in one go.
 - New folder (right-click in the list or the folder tree → *New folder…*).
 - Move a video by dragging it onto a folder in the list or the tree (its notes go with it).

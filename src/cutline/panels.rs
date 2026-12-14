@@ -112,6 +112,7 @@ fn tab_icon(t: LeftTab) -> &'static str {
         LeftTab::Transitions => "transitions",
         LeftTab::Filters => "filters",
         LeftTab::Adjustment => "adjust",
+        LeftTab::Web => "web",
     }
 }
 
@@ -119,8 +120,8 @@ pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
     let ctx = &ui.ctx().clone();
     egui::SidePanel::left("cl_left")
         .resizable(true)
-        .default_width(330.0)
-        .min_width(260.0)
+        .default_width(360.0)
+        .min_width(290.0)
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
         .show_inside(ui, |ui| {
             ui.expand_to_include_rect(ui.max_rect());
@@ -129,14 +130,25 @@ pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
             let tabs_r = Rect::from_min_size(full.min, vec2(full.width(), 54.0));
             ui.painter().rect_filled(tabs_r, 0.0, theme::PANEL_HEAD);
             let n = LeftTab::ALL.len() as f32;
-            let w = (tabs_r.width() - 8.0) / n;
+            let total = tabs_r.width() - 8.0;
+            // Hver flipi fær breidd eftir heiti sínu (langt heiti eins og „Vefmyndbönd“ fær meira
+            // pláss); afgangnum er skipt jafnt. Ef spjaldið er of mjótt minnkar letrið.
+            let pad = 8.0;
+            let lw: Vec<f32> = LeftTab::ALL.iter().map(|t| ui.painter().layout_no_wrap(t.label().to_string(), egui::FontId::proportional(10.0), Color32::WHITE).size().x).collect();
+            let need: f32 = lw.iter().map(|w| w + pad).sum();
+            let size = if need > total { (10.0 * total / need).max(7.5) } else { 10.0 };
+            let extra = ((total - need) / n).max(0.0);
+            let widths: Vec<f32> = lw.iter().map(|w| if need > total { (w + pad) * total / need } else { w + pad + extra }).collect();
+            let mut x = tabs_r.left() + 4.0;
             for (i, t) in LeftTab::ALL.iter().enumerate() {
-                let r = Rect::from_min_size(pos2(tabs_r.left() + 4.0 + i as f32 * w, tabs_r.top() + 4.0), vec2(w, 46.0));
+                let w = widths[i];
+                let r = Rect::from_min_size(pos2(x, tabs_r.top() + 4.0), vec2(w, 46.0));
+                x += w;
                 let resp = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
                 let active = app.left_tab == *t;
                 let col = if active { theme::ACCENT } else if resp.hovered() { Color32::WHITE } else { theme::TEXT_DIM };
                 icons::draw(ui.painter(), Rect::from_center_size(r.center() - vec2(0.0, 8.0), vec2(18.0, 18.0)), tab_icon(*t), col);
-                ui.painter().text(r.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, t.label(), egui::FontId::proportional(10.0), col);
+                ui.painter().text(r.center() + vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, t.label(), egui::FontId::proportional(size), col);
                 if resp.clicked() {
                     app.left_tab = *t;
                     app.left_sub = 0;
@@ -153,6 +165,7 @@ pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
                 LeftTab::Transitions => &[tt("Basic")],
                 LeftTab::Filters => &[tt("Filters")],
                 LeftTab::Adjustment => &[tt("Adjust")],
+                LeftTab::Web => &[tt("Web videos")],
             };
             // Litlir flipar efst á fletinum (aðeins ef valið er um fleiri en eitt)
             let mut top = tabs_r.bottom() + 1.0;
@@ -179,6 +192,7 @@ pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
                 LeftTab::Transitions => transitions_tab(app, ui),
                 LeftTab::Filters => filters_tab(app, ui, ctx),
                 LeftTab::Adjustment => adjust_tab(app, ui),
+                LeftTab::Web => web_tab(app, ui, ctx),
             });
         });
 }
@@ -1446,4 +1460,178 @@ pub fn media_drag_ghost(app: &mut App, ctx: &egui::Context) {
     if !ctx.input(|i| i.pointer.primary_down()) {
         app.media_drag = None;
     }
+}
+
+
+// ---------------------------------------------------------------- Vefmyndbönd
+
+/// Vefmyndbönd: líma slóð (YouTube, TikTok …) og sækja myndbandið í opnu möppuna í safninu.
+fn web_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
+    use crate::i18n::t;
+    use crate::webdl::{Status, QUALITIES};
+    let w = ui.available_width();
+    ui.label(RichText::new(t(
+        "Límdu slóð á myndband, t.d. af YouTube, TikTok, Vimeo, Instagram eða Facebook. Það er sótt í möppuna sem er opin í safninu.",
+        "Paste a link to a video, e.g. from YouTube, TikTok, Vimeo, Instagram or Facebook. It is saved in the folder that is open in the library.",
+    )).size(11.5).color(theme::TEXT_DIM));
+    ui.add_space(6.0);
+    let edit = egui::TextEdit::multiline(&mut app.web.url)
+        .id_salt("web_url")
+        .hint_text("https://www.youtube.com/watch?v=…")
+        .desired_rows(2)
+        .desired_width(w);
+    let resp = ui.add(edit);
+    let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+    if enter {
+        // Enter sækir (Shift+Enter = ný lína fyrir fleiri slóðir)
+        app.web.url = app.web.url.trim_end_matches(['\n', '\r']).to_string();
+    }
+    let n_urls = crate::webdl::urls_in(&app.web.url).len();
+    let dir = app.default_dir.clone().filter(|d| d.is_dir());
+
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(t("Gæði:", "Quality:")).size(11.5).color(theme::TEXT_DIM));
+        let cur = QUALITIES[app.web.quality.min(QUALITIES.len() - 1)];
+        egui::ComboBox::from_id_salt("web_quality").selected_text(t(cur.0, cur.1)).width(w - 60.0).show_ui(ui, |ui| {
+            for (i, q) in QUALITIES.iter().enumerate() {
+                ui.selectable_value(&mut app.web.quality, i, t(q.0, q.1));
+            }
+        });
+    });
+    ui.add_space(4.0);
+    // Mappan sem myndbandið fer í
+    let folder_txt = match &dir {
+        Some(d) => crate::tf!("Vistast í: {}", "Saves to: {}", d.display()),
+        None => t("Opnaðu fyrst möppu í safninu vinstra megin: myndbandið fer þangað.", "First open a folder in the library on the left: the video goes there.").to_string(),
+    };
+    ui.label(RichText::new(folder_txt).size(11.0).color(if dir.is_some() { theme::TEXT_FAINT } else { theme::DANGER }));
+    ui.add_space(6.0);
+    let can = n_urls > 0 && dir.is_some();
+    let label = if n_urls > 1 { crate::tf!("⬇  Sækja {n_urls} myndbönd", "⬇  Download {n_urls} videos") } else { t("⬇  Sækja", "⬇  Download").to_string() };
+    let (r, bresp) = ui.allocate_exact_size(vec2(w, 32.0), if can { Sense::click() } else { Sense::hover() });
+    let fill = if !can { theme::BUTTON } else if bresp.hovered() { theme::ACCENT_HOVER } else { theme::ACCENT };
+    ui.painter().rect_filled(r, 4.0, fill);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(13.5), if can { theme::ON_ACCENT } else { theme::TEXT_FAINT });
+    let bresp = if !can && n_urls == 0 && !app.web.url.trim().is_empty() {
+        bresp.on_hover_text(t("Þetta er ekki vefslóð (á að byrja á https://)", "That isn't a web link (it should start with https://)"))
+    } else {
+        bresp
+    };
+    if can && (bresp.clicked() || enter) {
+        if let Some(d) = dir.clone() {
+            app.web.start(ctx, d);
+        }
+    }
+
+    // Listi yfir það sem er verið að sækja eða var sótt
+    if !app.web.jobs.is_empty() {
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("Niðurhal", "Downloads")).size(13.0).color(theme::TEXT_STRONG).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if app.web.jobs.iter().any(|j| !j.active()) && ui.small_button(t("Hreinsa lokið", "Clear finished")).clicked() {
+                    app.web.clear_finished();
+                }
+            });
+        });
+        ui.add_space(2.0);
+    }
+    let mut cancel = None;
+    let mut remove = None;
+    let mut retry = None;
+    let mut place = None;
+    for j in &app.web.jobs {
+        egui::Frame::new().fill(theme::CARD).corner_radius(6).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let name = if j.title.is_empty() { j.url.clone() } else { j.title.clone() };
+            ui.add(egui::Label::new(RichText::new(name).size(12.0).color(theme::TEXT)).truncate()).on_hover_text(&j.url);
+            match &j.status {
+                Status::Waiting => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new(t("Bíður…", "Waiting…")).size(11.0).color(theme::TEXT_DIM));
+                    });
+                }
+                Status::Running | Status::Finishing => {
+                    let finishing = j.status == Status::Finishing;
+                    ui.add(egui::ProgressBar::new(if finishing { 1.0 } else { j.progress }).desired_height(6.0).fill(theme::ACCENT));
+                    ui.horizontal(|ui| {
+                        let txt = if finishing {
+                            t("Set saman mynd og hljóð…", "Joining picture and sound…").to_string()
+                        } else {
+                            let what = if j.quality == 3 { t("Hljóð", "Sound") } else if j.part == 0 { t("Mynd", "Picture") } else { t("Hljóð", "Sound") };
+                            let mut s = format!("{what} {:.0}%", j.progress * 100.0);
+                            if !j.speed.is_empty() {
+                                s.push_str(&format!(" · {}", j.speed));
+                            }
+                            if !j.eta.is_empty() {
+                                s.push_str(&crate::tf!(" · {} eftir", " · {} left", j.eta));
+                            }
+                            s
+                        };
+                        ui.label(RichText::new(txt).size(11.0).color(theme::TEXT_DIM));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button(t("Hætta við", "Cancel")).clicked() {
+                                cancel = Some(j.id);
+                            }
+                        });
+                    });
+                }
+                Status::Done(p) => {
+                    ui.label(RichText::new(crate::tf!("✔ Sótt: {}", "✔ Downloaded: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())).size(11.0).color(theme::WAVE));
+                    ui.horizontal(|ui| {
+                        if ui.small_button(t("✂ Setja á tímalínuna", "✂ Add to timeline")).clicked() {
+                            place = Some(p.clone());
+                        }
+                        if ui.small_button(crate::tf!("Sýna í {}", "Show in {}", crate::browser::file_manager())).clicked() {
+                            crate::media::reveal_in_system(p);
+                        }
+                        if ui.small_button("✕").on_hover_text(t("Taka af listanum", "Remove from the list")).clicked() {
+                            remove = Some(j.id);
+                        }
+                    });
+                }
+                Status::Failed(e) => {
+                    ui.label(RichText::new(format!("⚠ {e}")).size(11.0).color(theme::DANGER));
+                    ui.horizontal(|ui| {
+                        if ui.small_button(t("Reyna aftur", "Try again")).clicked() {
+                            retry = Some(j.id);
+                        }
+                        if ui.small_button("✕").on_hover_text(t("Taka af listanum", "Remove from the list")).clicked() {
+                            remove = Some(j.id);
+                        }
+                    });
+                }
+                Status::Cancelled => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(t("Hætt við", "Cancelled")).size(11.0).color(theme::TEXT_FAINT));
+                        if ui.small_button("✕").on_hover_text(t("Taka af listanum", "Remove from the list")).clicked() {
+                            remove = Some(j.id);
+                        }
+                    });
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+    if let Some(id) = cancel {
+        app.web.cancel(id);
+    }
+    if let Some(id) = remove {
+        app.web.remove(id);
+    }
+    if let Some(id) = retry {
+        app.web.retry(ctx, id);
+    }
+    if let Some(p) = place {
+        app.import_and_place(vec![p]);
+    }
+
+    ui.add_space(10.0);
+    ui.label(RichText::new(app.web.tool_note()).size(10.0).color(theme::TEXT_FAINT));
+    ui.label(RichText::new(t(
+        "Sæktu aðeins efni sem þú eða vinnustaðurinn hefur leyfi til að nota.",
+        "Only download material that you or your workplace has permission to use.",
+    )).size(10.0).color(theme::TEXT_FAINT));
 }

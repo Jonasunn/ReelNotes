@@ -51,9 +51,11 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     let welcome = !app.settings.first_run_done && app.player.is_none();
 
     if app.settings.show_library && !app.fullscreen && !welcome {
-        egui::SidePanel::left("library")
-            .default_width(290.0)
-            .width_range(200.0..=480.0)
+        // Nánar-sýnin (tafla eins og „Details“ í Explorer) er breiðari og man sína eigin breidd.
+        let (id, width, range) = if app.settings.lib_details { ("library_details", 560.0, 300.0..=1000.0) } else { ("library", 290.0, 200.0..=480.0) };
+        egui::SidePanel::left(id)
+            .default_width(width)
+            .width_range(range)
             .frame(egui::Frame::default().fill(PANEL).inner_margin(egui::Margin::symmetric(10, 4)))
             .show(ctx, |ui| crate::browser::ui_library(app, ui, ctx));
     }

@@ -26,6 +26,7 @@ mod shell_menu;
 mod trash;
 mod ui;
 mod updater;
+mod webdl;
 
 use std::path::PathBuf;
 
