@@ -127,6 +127,8 @@ pub struct Updater {
     pub open: bool,
     /// Athugað í bakgrunni við ræsingu: segja bara frá ef ný útgáfa er komin.
     pub quiet: bool,
+    /// „Sækja og setja upp“ var valið: setja upp og endurræsa um leið og niðurhalinu lýkur.
+    pub install_when_ready: bool,
 }
 
 fn curl() -> Command {
@@ -274,10 +276,15 @@ pub fn install(file: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     match install_kind() {
         Kind::WinInstalled => {
-            // cmd bíður eftir uppsetningunni og opnar svo nýja ReelNotes.
+            // Uppfærslan er ósýnileg: enginn uppsetningargluggi og engar spurningar. Sama mappa,
+            // sami uppsetningarháttur (bara ég / allir) og sömu flýtileiðir og síðast; stillingar
+            // (í %APPDATA%\Rynir) og sameiginlega mappan haldast óbreyttar.
+            let dir = exe.parent().map(|d| d.to_path_buf()).unwrap_or_default();
             let cmdline = format!(
-                "start \"\" /wait \"{}\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS && start \"\" \"{}\"",
+                // bíða í 2 sek. svo ReelNotes sé örugglega lokað, setja upp, opna svo nýju útgáfuna
+                "ping -n 3 127.0.0.1 >nul & start \"\" /wait \"{}\" {} && start \"\" \"{}\"",
                 file.display(),
+                silent_args(&dir),
                 exe.display()
             );
             let mut c = Command::new("cmd");
@@ -296,6 +303,22 @@ pub fn install(file: &Path) -> Result<(), String> {
         Kind::Mac => install_mac(file, &exe),
         Kind::Other => Err("Not supported on this system".into()),
     }
+}
+
+/// Rök fyrir uppsetningarforritið (Inno Setup) svo það spyrji einskis og sýni engan glugga.
+/// Sett upp fyrir notandann einan (undir notandamöppunni) → /CURRENTUSER, annars /ALLUSERS,
+/// svo það spyrji ekki „bara fyrir mig eða alla?“.
+pub fn silent_args(dir: &Path) -> String {
+    let lower = dir.display().to_string().to_lowercase();
+    let in_user = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .any(|p| !p.is_empty() && lower.starts_with(&p.to_lowercase()));
+    let mode = if in_user { "/CURRENTUSER" } else { "/ALLUSERS" };
+    format!(
+        "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /CLOSEAPPLICATIONS {mode} /DIR=\"{}\"",
+        dir.display()
+    )
 }
 
 fn install_portable(zip: &Path, exe: &Path) -> Result<(), String> {

@@ -2869,6 +2869,14 @@ impl eframe::App for RynirApp {
         if self.updater.busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        // Niðurhali lokið: setja upp og endurræsa strax, án frekari spurninga (nema um óvistaða klippingu).
+        if self.updater.install_when_ready && self.update_install.is_none() {
+            if let crate::updater::Stage::Ready(_, p) = &self.updater.stage {
+                self.updater.install_when_ready = false;
+                self.update_install = Some(p.clone());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         self.tick(ctx);
         if self.main_tab != MainTab::Edit {
             if let Some(ed) = &mut self.editor {

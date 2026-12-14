@@ -41,6 +41,15 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+; Updates (run by ReelNotes itself with /VERYSILENT /CURRENTUSER or /ALLUSERS and /DIR) ask
+; nothing: the same folder, install mode, shortcuts and Start menu entry as last time are
+; reused, and the pages that would only repeat earlier answers are skipped.
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
+UsePreviousPrivileges=yes
+DisableDirPage=auto
+DisableReadyPage=yes
+DisableWelcomePage=yes
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

@@ -324,8 +324,8 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
                     ui.label(RichText::new(crate::tf!("Útgáfa {} er tilbúin.", "Version {} is ready.", r.version())).strong().color(Color32::WHITE));
                     ui.label(
                         RichText::new(t(
-                            "ReelNotes lokast, nýja útgáfan er sett upp og opnast svo sjálf. Óvistuð klipping: þú verður spurð(ur) fyrst.",
-                            "ReelNotes closes, the new version is installed and then opens by itself. Unsaved edit: you'll be asked first.",
+                            "ReelNotes lokast, nýja útgáfan er sett upp í bakgrunni með sömu stillingum og opnast svo sjálf. Óvistuð klipping: þú verður spurð(ur) fyrst.",
+                            "ReelNotes closes, the new version is installed in the background with the same settings and then opens by itself. Unsaved edit: you'll be asked first.",
                         ))
                         .small()
                         .color(TEXT_DIM),
@@ -355,6 +355,7 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
         Some(0) => {
             if let Stage::Available(r) = std::mem::take(&mut app.updater.stage) {
                 app.updater.download(r);
+                app.updater.install_when_ready = true;
             }
         }
         Some(1) => {
