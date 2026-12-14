@@ -30,6 +30,12 @@ on:
 permissions:
   contents: write
 
+# Only one build per tag: if a tag is pushed again (e.g. moved to the right commit), the older
+# build is cancelled so it can't overwrite the release files with the wrong version.
+concurrency:
+  group: release-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: true
+
 env:
   # Tag of the release the files belong to: the pushed tag, or the one typed in by hand.
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -41,6 +47,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # started by hand with a tag: build exactly the code of that tag
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Version number
         shell: pwsh
@@ -48,6 +57,18 @@ jobs:
           $v = "$env:RELEASE_TAG"
           if ($v -notmatch '^v\d+(\.\d+){0,3}$') { $v = "v0.0.0" }
           "APP_VERSION=$($v.TrimStart('v'))" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Check that the tag matches the code
+        if: ${{ env.ATTACH == 'true' }}
+        shell: pwsh
+        run: |
+          # The release must be built from the code it is named after: Cargo.toml's version has
+          # to equal the tag, and the tag must still point at this commit.
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($cargo -ne $env:APP_VERSION) { throw "Cargo.toml says $cargo but the tag is v$env:APP_VERSION" }
+          git fetch --force --tags origin
+          $tagged = git rev-list -n 1 "$env:RELEASE_TAG"
+          $here = git rev-parse HEAD; if ($tagged -ne $here) { throw "Tag $env:RELEASE_TAG now points at $tagged, not at this build ($here)" }
 
       - name: Rust
         shell: pwsh
@@ -115,12 +136,25 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # started by hand with a tag: build exactly the code of that tag
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Version number
         run: |
           v="$RELEASE_TAG"
           case "$v" in v[0-9]*) ;; *) v="v0.0.0" ;; esac
           echo "APP_VERSION=${v#v}" >> "$GITHUB_ENV"
+
+      - name: Check that the tag matches the code
+        if: ${{ env.ATTACH == 'true' }}
+        run: |
+          set -e
+          cargo_v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$cargo_v" != "$APP_VERSION" ]; then echo "Cargo.toml says $cargo_v but the tag is v$APP_VERSION"; exit 1; fi
+          git fetch --force --tags origin
+          tagged=$(git rev-list -n 1 "$RELEASE_TAG")
+          here=$(git rev-parse HEAD); if [ "$tagged" != "$here" ]; then echo "Tag $RELEASE_TAG now points at $tagged, not at this build ($here)"; exit 1; fi
 
       - name: Download ffmpeg (static builds by Martin Riedl, Apple Silicon + Intel)
         run: |
