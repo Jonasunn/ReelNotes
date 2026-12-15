@@ -85,6 +85,11 @@ fn is(en: &str) -> Option<&'static str> {
         "The two clips need to touch for a transition" => "Bútarnir tveir þurfa að liggja saman fyrir umskipti",
         "Import media" => "Sækja skrár",
         "Save edit project" => "Vista klippiverkefni",
+        "Include files on timeline" => "Taka skrárnar á tímalínunni með",
+        "Only the project file (.rnedit) is saved; it points to the video files where they are, e.g. on the shared server." => "Aðeins verkefnisskráin (.rnedit) er vistuð; hún vísar á myndböndin þar sem þau eru, t.d. á sameiginlega netþjóninum.",
+        "Save project with files" => "Vista verkefni með skrám",
+        "ReelNotes project with files" => "ReelNotes-verkefni með skrám",
+        "Still saving the previous one, wait a moment." => "Enn er verið að vista það fyrra, bíddu aðeins.",
         "ReelNotes edit project" => "Klippiverkefni ReelNotes",
         "Open edit project" => "Opna klippiverkefni",
         // ---- myndatexti: sóttir hlutar og villur

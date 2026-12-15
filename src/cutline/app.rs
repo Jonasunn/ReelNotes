@@ -193,6 +193,10 @@ pub struct App {
     pub shared_root: Option<PathBuf>,
     /// Folder the save dialog starts in when nothing better is known (the library folder).
     pub default_dir: Option<PathBuf>,
+    /// Glugginn „Vista verkefni“ er opinn: Some(taka skrárnar á tímalínunni með).
+    pub save_ask: Option<bool>,
+    /// Verkefni með skrám (.meditz) sem verið er að skrifa í bakgrunni.
+    pub bundle_rx: Option<Receiver<Result<PathBuf, String>>>,
     /// Vefmyndbönd sem verið er að sækja.
     pub web: crate::webdl::WebDl,
 }
@@ -312,6 +316,8 @@ impl App {
             close_sent: false,
             shared_root: None,
             default_dir: None,
+            save_ask: None,
+            bundle_rx: None,
             web: crate::webdl::WebDl::new(captions_dir.clone()),
         };
         // Pick up the edit that was open last time, and which project file it belongs to.
@@ -333,6 +339,10 @@ impl App {
             }
         }
         app.dirty = app.compute_dirty();
+        // Prófun: RYNIR_TEST_SAVEWIN=1 opnar gluggann „Vista verkefni“ (með hakinu á).
+        if std::env::var_os("RYNIR_TEST_SAVEWIN").is_some() {
+            app.save_ask = Some(true);
+        }
         // Prófun: RYNIR_TEST_WEB=<slóð> opnar Vefmyndbönd-flipann með slóðina í reitnum.
         if let Ok(u) = std::env::var("RYNIR_TEST_WEB") {
             app.left_tab = LeftTab::Web;
@@ -1582,7 +1592,7 @@ impl App {
             self.open_export();
         }
         if cmd && pressed(Key::S) {
-            self.save_project(shift);
+            self.request_save(shift);
         }
         if cmd && pressed(Key::O) {
             self.request(Pending::Open(None));
@@ -1616,6 +1626,154 @@ impl App {
         self.export.progress = 0.0;
         if self.export.settings.name.is_empty() {
             self.export.settings.name = self.project.name.clone();
+        }
+    }
+
+    /// Vista: beint í verkefnisskrána ef hún er til (og ekki spurt), annars opnast glugginn
+    /// „Vista verkefni“ með hakinu „Taka skrárnar á tímalínunni með“.
+    pub fn request_save(&mut self, ask: bool) {
+        if !ask && self.project_path.is_some() {
+            self.save_project(false);
+        } else {
+            self.save_ask = Some(self.save_ask.unwrap_or(false));
+        }
+    }
+
+    /// Möppan sem vistunarglugginn byrjar í.
+    fn save_start_dir(&self) -> Option<PathBuf> {
+        self.project_path
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .or_else(|| self.project.media.iter().filter_map(|m| m.path.as_ref()).find_map(|p| p.parent().map(|d| d.to_path_buf())))
+            .or_else(|| self.default_dir.clone())
+            .filter(|d| d.is_dir())
+    }
+
+    /// Skrárnar á tímalínunni (sem eru til á diskinum) og samanlögð stærð þeirra.
+    fn timeline_files(&self) -> (Vec<PathBuf>, u64) {
+        let used: std::collections::HashSet<u64> = self.project.tracks.iter().flat_map(|t| t.clips.iter()).filter_map(|c| c.media_id()).collect();
+        let files: Vec<PathBuf> = self.project.media.iter().filter(|m| used.contains(&m.id)).filter_map(|m| m.path.clone()).filter(|p| p.is_file()).collect();
+        let size = files.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+        (files, size)
+    }
+
+    /// Glugginn „Vista verkefni“: hakið og svo venjulegi vistunargluggi stýrikerfisins.
+    pub fn save_window(&mut self, ctx: &egui::Context) {
+        let Some(mut include) = self.save_ask else { return };
+        let (files, size) = self.timeline_files();
+        let mut go = false;
+        let mut cancel = false;
+        egui::Modal::new(egui::Id::new("cl_save_window")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.heading(tt("Save edit project"));
+            ui.add_space(8.0);
+            ui.checkbox(&mut include, tt("Include files on timeline"));
+            let note = if include {
+                crate::tf!(
+                    "Verkefnið og {} skrár ({}) fara saman í eina .meditz-skrá sem má senda eða færa á aðra tölvu. ReelNotes opnar hana og afpakkar sjálft.",
+                    "The project and {} files ({}) go into one .meditz file that can be sent or moved to another computer. ReelNotes opens and unpacks it by itself.",
+                    files.len(),
+                    crate::compress::fmt_bytes(size)
+                )
+            } else {
+                tt("Only the project file (.rnedit) is saved; it points to the video files where they are, e.g. on the shared server.").to_string()
+            };
+            ui.label(egui::RichText::new(note).size(12.0).color(theme::TEXT_DIM));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let b = egui::Button::new(egui::RichText::new(tt("Save…")).color(theme::ON_ACCENT)).fill(theme::ACCENT);
+                if ui.add(b).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    go = true;
+                }
+                if ui.button(tt("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    cancel = true;
+                }
+            });
+        });
+        self.save_ask = Some(include);
+        if cancel {
+            self.save_ask = None;
+        } else if go {
+            self.save_ask = None;
+            if include {
+                self.save_bundle_ask();
+            } else {
+                self.save_project(true);
+            }
+        }
+    }
+
+    /// Spyr hvar verkefnið með skrám (.meditz) á að vistast og skrifar það í bakgrunni.
+    fn save_bundle_ask(&mut self) {
+        let ext = crate::ziputil::BUNDLE_EXT;
+        let mut d = rfd::FileDialog::new()
+            .set_title(tt("Save project with files"))
+            .add_filter(tt("ReelNotes project with files"), &[ext])
+            .set_file_name(format!("{}.{ext}", self.project_label()));
+        if let Some(dir) = self.save_start_dir() {
+            d = d.set_directory(dir);
+        }
+        let Some(out) = d.save_file().map(|p| if p.extension().map(|e| e != ext).unwrap_or(true) { p.with_extension(ext) } else { p }) else { return };
+        if self.bundle_rx.is_some() {
+            self.toast(tt("Still saving the previous one, wait a moment."));
+            return;
+        }
+        // Afrit af verkefninu þar sem hver skrá er í media/ inni í zip-skránni
+        let mut proj = self.project.clone();
+        let mut files: Vec<(PathBuf, String)> = vec![];
+        let mut taken: std::collections::HashMap<PathBuf, String> = Default::default();
+        for m in proj.media.iter_mut() {
+            let Some(src) = m.path.clone().filter(|p| p.is_file()) else { continue };
+            let name = match taken.get(&src) {
+                Some(n) => n.clone(),
+                None => {
+                    let base = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("media{}", m.id));
+                    let mut name = base.clone();
+                    let mut k = 2;
+                    while files.iter().any(|(_, n)| n.eq_ignore_ascii_case(&name)) {
+                        let p = std::path::Path::new(&base);
+                        let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                        let e = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+                        name = format!("{stem} ({k}){e}");
+                        k += 1;
+                    }
+                    files.push((src.clone(), name.clone()));
+                    taken.insert(src.clone(), name.clone());
+                    name
+                }
+            };
+            m.rel = Some(format!("media/{name}"));
+            m.path = None;
+        }
+        let json = match serde_json::to_string_pretty(&proj) {
+            Ok(j) => j,
+            Err(e) => {
+                self.toast(crate::tf!("Ekki tókst að vista: {e}", "Couldn't save: {e}"));
+                return;
+            }
+        };
+        let name: String = self.project_label().chars().map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+        let (tx, rx) = channel();
+        self.toast(crate::tf!("Vista verkefni með {} skrám…", "Saving the project with {} files…", files.len()));
+        std::thread::spawn(move || {
+            let r = crate::ziputil::write_bundle(&json, &name, &files, &out).map(|_| out);
+            let _ = tx.send(r);
+        });
+        self.bundle_rx = Some(rx);
+    }
+
+    /// Les niðurstöðu vistunar með skrám. Kallað í hverjum ramma.
+    pub fn poll_bundle(&mut self, ctx: &egui::Context) {
+        let Some(r) = self.bundle_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            if self.bundle_rx.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            return;
+        };
+        self.bundle_rx = None;
+        match r {
+            Ok(p) => self.toast(crate::tf!("Vistað með skrám: {}", "Saved with files: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+            Err(e) => self.toast(crate::tf!("Ekki tókst að vista: {e}", "Couldn't save: {e}")),
         }
     }
 
@@ -1689,13 +1847,23 @@ impl App {
     /// project, then in the shared folder (Windows and Mac paths both work).
     pub fn open_project_at(&mut self, file: Option<PathBuf>) {
         let file = file.or_else(|| {
-            let mut d = rfd::FileDialog::new().set_title(tt("Open edit project")).add_filter(tt("ReelNotes edit project"), &[PROJECT_EXT, "cutline"]);
+            let mut d = rfd::FileDialog::new().set_title(tt("Open edit project")).add_filter(tt("ReelNotes edit project"), &[PROJECT_EXT, crate::ziputil::BUNDLE_EXT, "cutline"]);
             if let Some(dir) = self.project_path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())).or_else(|| self.default_dir.clone()).filter(|d| d.is_dir()) {
                 d = d.set_directory(dir);
             }
             d.pick_file()
         });
-        let Some(p) = file else { return };
+        let Some(mut p) = file else { return };
+        // Verkefni með skrám (.meditz): afpakkað í möppu við hlið þess og opnað þaðan
+        if p.extension().map(|e| e.eq_ignore_ascii_case(crate::ziputil::BUNDLE_EXT)).unwrap_or(false) {
+            match crate::ziputil::open_bundle(&p) {
+                Ok(proj) => p = proj,
+                Err(e) => {
+                    self.toast(crate::tf!("Ekki tókst að opna: {e}", "Couldn't open: {e}"));
+                    return;
+                }
+            }
+        }
         let read = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str::<Project>(&s).map_err(|e| e.to_string()));
         match read {
             Ok(mut proj) => {
@@ -1810,6 +1978,8 @@ impl App {
             self.dirty = self.compute_dirty();
         }
         self.confirm_window(ctx);
+        self.save_window(ctx);
+        self.poll_bundle(ctx);
         theme::apply_ui(ui);
 
         crate::cutline::panels::top_bar(self, ui);

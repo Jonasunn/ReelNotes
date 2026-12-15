@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.5.12"
+version = "0.5.13"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -27,6 +27,8 @@ if-addrs = "0.13"
 base64 = "0.22"
 chrono = "0.4"
 unicode-normalization = "0.1"
+# Zip: verkefni með skrám (.meditz), „Gera zip-skrá“ og afpökkun í safninu.
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Draga skrár út úr Rýni í önnur forrit (Finder/Explorer o.fl.).
 [target.'cfg(target_os = "macos")'.dependencies.drag]

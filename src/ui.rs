@@ -529,12 +529,12 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             if ui.add_enabled(has_edit, egui::Button::new(t("Vista klippiverkefni   Ctrl+S", "Save edit project   Ctrl+S"))).clicked() {
                 ui.close_menu();
                 app.set_tab(MainTab::Edit);
-                app.editor_mut().save_project(false);
+                app.editor_mut().request_save(false);
             }
             if ui.add_enabled(has_edit, egui::Button::new(t("Vista klippiverkefni sem…", "Save edit project as…"))).clicked() {
                 ui.close_menu();
                 app.set_tab(MainTab::Edit);
-                app.editor_mut().save_project(true);
+                app.editor_mut().request_save(true);
             }
             ui.separator();
             let can = app.player.is_some() && app.tools.is_some();

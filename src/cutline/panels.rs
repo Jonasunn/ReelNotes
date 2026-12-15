@@ -38,11 +38,11 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
                 }
                 if ui.button(tt("Save project   Ctrl+S")).clicked() {
                     ui.close_menu();
-                    app.save_project(false);
+                    app.request_save(false);
                 }
                 if ui.button(tt("Save project as…   Ctrl+Shift+S")).clicked() {
                     ui.close_menu();
-                    app.save_project(true);
+                    app.request_save(true);
                 }
                 ui.separator();
                 if ui.button(tt("Import media   Ctrl+I")).clicked() {
@@ -73,7 +73,7 @@ pub fn top_bar(app: &mut App, ui: &mut egui::Ui) {
             };
             let b = if app.dirty { egui::Button::new(RichText::new(label).color(theme::ON_ACCENT)).fill(theme::ACCENT) } else { egui::Button::new(label) };
             if ui.add(b).on_hover_text(tip).clicked() {
-                app.save_project(false);
+                app.request_save(false);
             }
             if ui.button(tt("Open…")).on_hover_text(tt("Open a saved edit project (Ctrl+O)")).clicked() {
                 app.open_project();
@@ -1566,12 +1566,12 @@ fn web_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.add_space(4.0);
     // Mappan sem myndbandið fer í
     let folder_txt = match &dir {
-        Some(d) => crate::tf!("Vistast í: {}", "Saves to: {}", d.display()),
-        None => t("Opnaðu fyrst möppu í safninu vinstra megin: myndbandið fer þangað.", "First open a folder in the library on the left: the video goes there.").to_string(),
+        Some(d) => crate::tf!("Þú velur möppu þegar þú smellir á Sækja (byrjar í {}).", "You choose the folder when you click Download (starting in {}).", d.display()),
+        None => t("Þú velur möppu þegar þú smellir á Sækja.", "You choose the folder when you click Download.").to_string(),
     };
-    ui.label(RichText::new(folder_txt).size(11.0).color(if dir.is_some() { theme::TEXT_FAINT } else { theme::DANGER }));
+    ui.label(RichText::new(folder_txt).size(11.0).color(theme::TEXT_FAINT));
     ui.add_space(6.0);
-    let can = n_urls > 0 && dir.is_some();
+    let can = n_urls > 0;
     let label = if n_urls > 1 { crate::tf!("⬇  Sækja {n_urls} myndbönd", "⬇  Download {n_urls} videos") } else { t("⬇  Sækja", "⬇  Download").to_string() };
     let (r, bresp) = ui.allocate_exact_size(vec2(w, 32.0), if can { Sense::click() } else { Sense::hover() });
     let fill = if !can { theme::BUTTON } else if bresp.hovered() { theme::ACCENT_HOVER } else { theme::ACCENT };
@@ -1583,8 +1583,13 @@ fn web_tab(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         bresp
     };
     if can && (bresp.clicked() || enter) {
-        if let Some(d) = dir.clone() {
-            app.web.start(ctx, d);
+        // Spurt hvar myndbandið á að vistast (byrjar í möppunni sem er opin í safninu)
+        let mut d = rfd::FileDialog::new().set_title(t("Hvar á að vista myndbandið?", "Where should the video be saved?"));
+        if let Some(start) = dir.clone() {
+            d = d.set_directory(start);
+        }
+        if let Some(chosen) = d.pick_folder() {
+            app.web.start(ctx, chosen);
         }
     }
 

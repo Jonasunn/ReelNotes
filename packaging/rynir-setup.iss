@@ -93,6 +93,10 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\ReelNote
 ; "Open with > ReelNotes" (also written by ReelNotes itself at start-up); removed on uninstall.
 Root: HKCU; Subkey: "Software\Classes\ReelNotes.Media"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\Applications\ReelNotes.exe"; Flags: uninsdeletekey dontcreatekey
+; ReelNotes' own project files (.rnedit, .meditz = project with its files)
+Root: HKCU; Subkey: "Software\Classes\ReelNotes.Project"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\.rnedit"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\.meditz"; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: none; ValueName: "ReelNotes.Media"; Flags: uninsdeletevalue dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\.mov\OpenWithProgids"; ValueType: none; ValueName: "ReelNotes.Media"; Flags: uninsdeletevalue dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\.m4v\OpenWithProgids"; ValueType: none; ValueName: "ReelNotes.Media"; Flags: uninsdeletevalue dontcreatekey

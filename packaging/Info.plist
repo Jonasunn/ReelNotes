@@ -65,6 +65,7 @@
       <key>CFBundleTypeExtensions</key>
       <array>
         <string>rnedit</string>
+        <string>meditz</string>
       </array>
     </dict>
   </array>

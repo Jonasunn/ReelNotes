@@ -228,6 +228,25 @@ enum LibAction {
     CopyFiles(Vec<PathBuf>),
     /// Líma skrár af klippiborðinu inn í þessa möppu.
     PasteInto(PathBuf),
+    /// Ctrl/Shift + smellur á möppu eða aðra skrá: bæta við valið (ctrl, shift).
+    SelectClick(PathBuf, bool, bool),
+    /// „Gera zip-skrá“ úr þessum skrám og möppum.
+    MakeZip(Vec<PathBuf>),
+    /// Afpakka zip-skrá (spurt hvert).
+    Unzip(PathBuf),
+    /// Opna klippiverkefni (.rnedit / .meditz) í klippiflipanum.
+    OpenProject(PathBuf),
+}
+
+fn zip_button(ui: &mut egui::Ui, items: Vec<PathBuf>, acts: &mut Vec<LibAction>) {
+    if ui
+        .button(t("🗜 Gera zip-skrá", "🗜 Make zip file"))
+        .on_hover_text(t("Ein .zip-skrá í sömu möppu með öllu sem er valið", "One .zip file in the same folder with everything selected"))
+        .clicked()
+    {
+        acts.push(LibAction::MakeZip(items));
+        ui.close_menu();
+    }
 }
 
 /// „Afrita“ og „Líma“ í hægrismellsvalmyndum safnsins.
@@ -950,6 +969,13 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.lib_file_pick = Some(p);
             }
             LibAction::CopyFiles(v) => app.copy_files_to_clipboard(&v),
+            LibAction::SelectClick(p, ctrl, shift) => app.select_click(&p, ctrl, shift),
+            LibAction::MakeZip(v) => app.make_zip(ctx, v),
+            LibAction::Unzip(p) => app.unzip_ask(ctx, &p),
+            LibAction::OpenProject(p) => {
+                app.set_tab(MainTab::Edit);
+                app.editor_mut().request(crate::cutline::app::Pending::Open(Some(p)));
+            }
             LibAction::PasteInto(d) => {
                 if !app.paste_files_into(ctx, Some(d)) {
                     app.say(tf!("Engar skrár á klippiborðinu. Afritaðu fyrst skrár í {}.", "No files on the clipboard. Copy files in {} first.", file_manager()));
@@ -996,11 +1022,16 @@ pub fn drag_ghost(app: &RynirApp, ctx: &egui::Context) {
 
 /// Ein mappa í listanum: tákn, nafn og (þegar leitinni í bakgrunni er lokið)
 /// fjöldi myndbanda og opinna athugasemda í henni og undirmöppum hennar.
-fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry, acts: &mut Vec<LibAction>, det: Option<(Cols, Option<std::time::SystemTime>)>) {
+fn folder_row(app: &mut RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry, acts: &mut Vec<LibAction>, det: Option<(Cols, Option<std::time::SystemTime>)>) {
     let h = if det.is_some() { DROW_H } else { 38.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
-    // einn smellur velur möppuna (lituð), tvísmellur opnar hana, eins og í Explorer
-    let picked = app.lib_file_pick.as_ref() == Some(&f.path);
+    // einn smellur velur möppuna (lituð), tvísmellur opnar hana, eins og í Explorer;
+    // Ctrl/Shift + smellur bætir henni við valið (með skrám og öðrum möppum)
+    let is_drive = crate::drives::is_computer(&f.path) || crate::drives::label_for(&f.path).is_some();
+    if !is_drive {
+        app.lib_order.push(f.path.clone());
+    }
+    let picked = app.lib_file_pick.as_ref() == Some(&f.path) || app.lib_multi.contains(&f.path);
     if let Some((cols, time)) = det.filter(|_| ui.is_rect_visible(rect)) {
         let bg = if picked { ACCENT.linear_multiply(0.35) } else if resp.hovered() { PANEL_2 } else { Color32::TRANSPARENT };
         let path = f.path.clone();
@@ -1081,22 +1112,37 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
     drop_target(ui, &resp, rect, &f.path, acts);
     let resp = resp.on_hover_text(format!("{}
 {}", f.name, f.path.display()));
+    let mods = ui.input(|i| i.modifiers);
     if resp.double_clicked() {
         acts.push(LibAction::Navigate(f.path.clone()));
+    } else if resp.clicked() && (mods.command || mods.shift) && !is_drive {
+        acts.push(LibAction::SelectClick(f.path.clone(), mods.command, mods.shift));
     } else if resp.clicked() {
         acts.push(LibAction::PickFile(f.path.clone()));
     }
+    let many: Vec<PathBuf> = if app.lib_multi.len() > 1 && app.lib_multi.contains(&f.path) { app.selection_in_order() } else { Vec::new() };
     resp.context_menu(|ui| {
+        if !many.is_empty() {
+            ui.label(RichText::new(tf!("{} valin", "{} selected", many.len())).small().color(TEXT_DIM));
+            copy_button(ui, many.clone(), acts);
+            zip_button(ui, many.clone(), acts);
+            ui.separator();
+        }
         if ui.button(t("Opna", "Open")).clicked() {
             acts.push(LibAction::Navigate(f.path.clone()));
             ui.close_menu();
+        }
+        if many.is_empty() && !is_drive {
+            zip_button(ui, vec![f.path.clone()], acts);
         }
         if ui.button(t("📁 Ný mappa hér inni…", "📁 New folder inside…")).clicked() {
             acts.push(LibAction::NewFolder(f.path.clone()));
             ui.close_menu();
         }
         if !crate::drives::is_computer(&f.path) {
-            copy_button(ui, vec![f.path.clone()], acts);
+            if many.is_empty() {
+                copy_button(ui, vec![f.path.clone()], acts);
+            }
             paste_button(ui, &f.path, acts);
         }
         if ui.button(tf!("Opna í {}", "Open in {}", file_manager())).clicked() {
@@ -1390,6 +1436,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
             let vids = many.iter().filter(|p| crate::media::is_video(p)).count();
             ui.label(RichText::new(tf!("{} skrár valdar", "{} files selected", many.len())).small().color(TEXT_DIM));
             copy_button(ui, many.clone(), acts);
+            zip_button(ui, many.clone(), acts);
             if vids > 0 && ui.button(tf!("Þjappa {vids} myndböndum", "Compress {vids} videos")).clicked() {
                 acts.push(LibAction::CompressMany(many.clone()));
                 ui.close_menu();
@@ -1438,6 +1485,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         }
         if many.is_empty() {
             copy_button(ui, vec![item.path.clone()], acts);
+            zip_button(ui, vec![item.path.clone()], acts);
         }
         if ui.button(t("Afrita slóð", "Copy path")).clicked() {
             acts.push(LibAction::Copy(item.path.display().to_string()));
@@ -1460,7 +1508,8 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
 /// Önnur skrá (ekki myndband eða mynd), sýnd þegar „Allar skrár“ er valið.
 /// Smellur velur hana, tvísmellur opnar hana í forritinu sem stýrikerfið velur.
 fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFile, acts: &mut Vec<LibAction>, det: Option<Cols>) {
-    let selected = app.lib_file_pick.as_ref() == Some(&o.path);
+    app.lib_order.push(o.path.clone());
+    let selected = app.lib_file_pick.as_ref() == Some(&o.path) || app.lib_multi.contains(&o.path);
     let h = if det.is_some() { DROW_H } else { 32.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
     if ui.is_rect_visible(rect) {
@@ -1493,21 +1542,56 @@ fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFil
         egui::DragAndDrop::set_payload(ui.ctx(), crate::edit::LibDrag(o.path.clone()));
     }
     let resp = resp.on_hover_text(format!("{}\n{} · {}", o.path.display(), crate::compress::fmt_bytes(o.size), fmt_time(o.modified)));
+    let mods = ui.input(|i| i.modifiers);
+    // zip: spurt hvert á að afpakka; verkefni (.rnedit / .meditz): opnað í klippiflipanum
+    let ext = o.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let open_act = if ext == "zip" {
+        LibAction::Unzip(o.path.clone())
+    } else if crate::app::is_edit_project(&o.path) {
+        LibAction::OpenProject(o.path.clone())
+    } else {
+        LibAction::OpenSystem(o.path.clone())
+    };
+    let many: Vec<PathBuf> = if app.lib_multi.len() > 1 && app.lib_multi.contains(&o.path) { app.selection_in_order() } else { Vec::new() };
     if resp.double_clicked() {
-        acts.push(LibAction::OpenSystem(o.path.clone()));
+        acts.push(open_act);
+    } else if resp.clicked() && (mods.command || mods.shift) {
+        acts.push(LibAction::SelectClick(o.path.clone(), mods.command, mods.shift));
     } else if resp.clicked() {
         acts.push(LibAction::PickFile(o.path.clone()));
     }
     resp.context_menu(|ui| {
+        if !many.is_empty() {
+            ui.label(RichText::new(tf!("{} valin", "{} selected", many.len())).small().color(TEXT_DIM));
+            copy_button(ui, many.clone(), acts);
+            zip_button(ui, many.clone(), acts);
+            ui.separator();
+        }
+        if ext == "zip" {
+            if ui.button(t("📦 Afpakka…", "📦 Extract…")).on_hover_text(t("Velja möppu til að afpakka í", "Choose a folder to extract into")).clicked() {
+                acts.push(LibAction::Unzip(o.path.clone()));
+                ui.close_menu();
+            }
+        } else if crate::app::is_edit_project(&o.path) {
+            if ui.button(t("✂ Opna í klippiflipanum", "✂ Open in the Edit tab")).clicked() {
+                acts.push(LibAction::OpenProject(o.path.clone()));
+                ui.close_menu();
+            }
+        }
         if ui.button(t("Opna", "Open")).clicked() {
             acts.push(LibAction::OpenSystem(o.path.clone()));
             ui.close_menu();
+        }
+        if many.is_empty() {
+            zip_button(ui, vec![o.path.clone()], acts);
         }
         if ui.button(tf!("Sýna í {}", "Show in {}", file_manager())).clicked() {
             acts.push(LibAction::Reveal(o.path.clone()));
             ui.close_menu();
         }
-        copy_button(ui, vec![o.path.clone()], acts);
+        if many.is_empty() {
+            copy_button(ui, vec![o.path.clone()], acts);
+        }
         if ui.button(t("Afrita slóð", "Copy path")).clicked() {
             acts.push(LibAction::Copy(o.path.display().to_string()));
             ui.close_menu();

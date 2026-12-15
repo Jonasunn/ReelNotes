@@ -176,6 +176,48 @@ jobs:
       - name: Build app and .dmg
         run: sh packaging/build-mac.sh
 
+      # The .dmg people download is checked before it is published: it must open, describe the
+      # right version, run on Apple silicon and Intel, be signed, include ffmpeg, and the app
+      # itself must start and draw its window (0.5.9 quit at start-up and nobody noticed).
+      - name: Check the Mac app before publishing
+        run: |
+          set -u
+          fail() { echo "::error title=Mac app check::$1"; hdiutil detach "$MNT" -quiet 2>/dev/null || true; exit 1; }
+          MNT="$RUNNER_TEMP/dmgcheck"
+          mkdir -p "$MNT"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" dist/ReelNotes.dmg || fail "the .dmg doesn't open"
+          APP="$MNT/ReelNotes.app"
+          BIN="$APP/Contents/MacOS/rynir"
+          [ -x "$BIN" ] || fail "ReelNotes.app has no program inside"
+          plutil -lint "$APP/Contents/Info.plist" || fail "Info.plist is not valid"
+          V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          echo "App version: $V"
+          if [ "$ATTACH" = "true" ] && [ "$V" != "$APP_VERSION" ]; then fail "the app says version $V, the release is $APP_VERSION"; fi
+          ARCHS=$(lipo -archs "$BIN"); echo "Architectures: $ARCHS"
+          echo "$ARCHS" | grep -q arm64 || fail "no Apple silicon (arm64) build inside"
+          echo "$ARCHS" | grep -q x86_64 || fail "no Intel (x86_64) build inside"
+          codesign --verify --deep --strict "$APP" || fail "the app's signature is broken"
+          [ -x "$APP/Contents/Resources/ffmpeg" ] && [ -x "$APP/Contents/Resources/ffprobe" ] || fail "ffmpeg is missing from the app"
+          # start it for real: it must open its window, draw and save a picture, then quit
+          SHOT="$RUNNER_TEMP/mac-start.png"
+          "$BIN" --screenshot "$SHOT" --lang en > "$RUNNER_TEMP/mac-start.log" 2>&1 &
+          PID=$!
+          for i in $(seq 1 150); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          if kill -0 $PID 2>/dev/null; then kill $PID; echo "(still running after 150 s, stopped)"; fi
+          CODE=0; wait $PID || CODE=$?
+          echo "Exit code: $CODE"; tail -n 30 "$RUNNER_TEMP/mac-start.log" || true
+          hdiutil detach "$MNT" -quiet || true
+          [ -s "$SHOT" ] || fail "the app didn't start and draw its window (exit code $CODE)"
+          echo "The Mac app opens and draws: $(stat -f %z "$SHOT") bytes"
+
+      - name: Keep the start-up picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-start-check
+          path: ${{ runner.temp }}/mac-start.*
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: macos

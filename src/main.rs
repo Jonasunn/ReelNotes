@@ -31,6 +31,7 @@ mod trash;
 mod ui;
 mod updater;
 mod webdl;
+mod ziputil;
 
 use std::path::PathBuf;
 

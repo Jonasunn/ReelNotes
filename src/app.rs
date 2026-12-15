@@ -313,6 +313,8 @@ pub struct RynirApp {
     pub lib_rect: Option<egui::Rect>,
     /// Skrár úr Explorer/Finder sem verið er að líma inn í möppu (fjöldi afritaðra skráa).
     pub paste_rx: Option<Receiver<Result<usize, String>>>,
+    /// Zip-skrá búin til eða afpökkuð í bakgrunni: skilaboð þegar því lýkur.
+    pub file_job_rx: Option<Receiver<Result<String, String>>>,
     /// Skráin sem Shift-val miðast við.
     pub lib_anchor: Option<PathBuf>,
     /// Röð skránna í listanum (síðasta teikning), fyrir Shift-val.
@@ -360,7 +362,7 @@ pub fn short(s: &str, n: usize) -> String {
 /// Klippiverkefni vistað úr klippiflipanum.
 pub fn is_edit_project(p: &Path) -> bool {
     let e = crate::cutline::media::ext_of(p);
-    e == crate::cutline::app::PROJECT_EXT || e == "cutline"
+    e == crate::cutline::app::PROJECT_EXT || e == "cutline" || e == crate::ziputil::BUNDLE_EXT
 }
 
 impl RynirApp {
@@ -512,6 +514,7 @@ impl RynirApp {
             lib_file_pick: None,
             lib_rect: None,
             paste_rx: None,
+            file_job_rx: None,
             lib_anchor: None,
             lib_order: Vec::new(),
             lib_order_prev: Vec::new(),
@@ -2405,6 +2408,105 @@ impl RynirApp {
 }
 
 impl RynirApp {
+    /// Valdar skrár og möppur í sömu röð og í listanum.
+    pub fn selection_in_order(&self) -> Vec<PathBuf> {
+        let mut v = self.lib_multi.clone();
+        let order = &self.lib_order_prev;
+        v.sort_by_key(|p| order.iter().position(|o| o == p).unwrap_or(usize::MAX));
+        v
+    }
+
+    /// Ctrl/Shift + smellur á möppu eða aðra skrá: bæta við valið, eða velja allt á milli.
+    pub fn select_click(&mut self, path: &Path, ctrl: bool, shift: bool) {
+        if self.lib_multi.is_empty() {
+            // það sem var valið fyrir verður hluti af valinu
+            let before = self.lib_file_pick.clone().or_else(|| if self.main_tab == MainTab::Edit { self.edit_pick.clone() } else { self.player.as_ref().map(|p| p.info.path.clone()) });
+            if let Some(b) = before.filter(|b| b != path) {
+                self.lib_multi.push(b.clone());
+                if self.lib_anchor.is_none() {
+                    self.lib_anchor = Some(b);
+                }
+            }
+        }
+        if shift {
+            let order = self.lib_order_prev.clone();
+            let anchor = self.lib_anchor.clone().unwrap_or_else(|| path.to_path_buf());
+            let range: Vec<PathBuf> = match (order.iter().position(|p| *p == anchor), order.iter().position(|p| p == path)) {
+                (Some(a), Some(b)) => order[a.min(b)..=a.max(b)].to_vec(),
+                _ => vec![path.to_path_buf()],
+            };
+            if !ctrl {
+                self.lib_multi.clear();
+            }
+            for p in range {
+                if !self.lib_multi.contains(&p) {
+                    self.lib_multi.push(p);
+                }
+            }
+        } else if let Some(i) = self.lib_multi.iter().position(|p| p == path) {
+            self.lib_multi.remove(i);
+            self.lib_anchor = Some(path.to_path_buf());
+        } else {
+            self.lib_multi.push(path.to_path_buf());
+            self.lib_anchor = Some(path.to_path_buf());
+        }
+        self.lib_file_pick = None;
+    }
+
+    /// „Gera zip-skrá“: ein .zip í möppunni með öllu sem var valið (í bakgrunni).
+    pub fn make_zip(&mut self, ctx: &egui::Context, items: Vec<PathBuf>) {
+        let Some(base) = items.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
+        if self.file_job_rx.is_some() {
+            self.say(crate::i18n::t("Bíddu, verið er að klára fyrri aðgerð.", "Wait, the previous job is still running."));
+            return;
+        }
+        let stem = if items.len() == 1 {
+            let p = &items[0];
+            if p.is_dir() { p.file_name() } else { p.file_stem() }.map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "safn".into())
+        } else {
+            base.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "safn".into())
+        };
+        let out = crate::ziputil::unique(&base, &stem, "zip");
+        let name = out.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.say(crate::tf!("Bý til {name}…", "Making {name}…"));
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let r = crate::ziputil::make_zip(&items, &base, &out).map(|n| crate::tf!("{name} tilbúin ({n} skrár)", "{name} is ready ({n} files)"));
+            let _ = tx.send(r);
+            c.request_repaint();
+        });
+        self.file_job_rx = Some(rx);
+        self.lib_multi.clear();
+    }
+
+    /// Tvísmellt á zip-skrá: spurt hvert á að afpakka hana, svo afpakkað í bakgrunni.
+    pub fn unzip_ask(&mut self, ctx: &egui::Context, zip: &Path) {
+        if self.file_job_rx.is_some() {
+            self.say(crate::i18n::t("Bíddu, verið er að klára fyrri aðgerð.", "Wait, the previous job is still running."));
+            return;
+        }
+        let mut d = rfd::FileDialog::new().set_title(crate::tf!(
+            "Hvert á að afpakka {}?",
+            "Where should {} be extracted?",
+            zip.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+        ));
+        if let Some(dir) = zip.parent().filter(|d| d.is_dir()) {
+            d = d.set_directory(dir);
+        }
+        let Some(dest) = d.pick_folder() else { return };
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        let zip = zip.to_path_buf();
+        self.say(crate::i18n::t("Afpakka…", "Extracting…"));
+        std::thread::spawn(move || {
+            let r = crate::ziputil::extract(&zip, &dest).map(|n| crate::tf!("{n} skrár afpakkaðar í {}", "{n} files extracted to {}", dest.display()));
+            let _ = tx.send(r);
+            c.request_repaint();
+        });
+        self.file_job_rx = Some(rx);
+    }
+
     /// Það sem Ctrl/Cmd+C í safninu afritar: allar valdar skrár, eða valin mappa/skrá, eða
     /// myndbandið sem er opið (valið í klippiflipanum).
     pub fn copy_selection(&self) -> Vec<PathBuf> {
@@ -3083,6 +3185,26 @@ impl eframe::App for RynirApp {
             }
         }
         self.pump_compress(ctx);
+        // Zip-skrá búin til eða afpökkuð: segja frá og sýna útkomuna í safninu.
+        if let Some(r) = self.file_job_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.file_job_rx = None;
+            match r {
+                Ok(msg) => {
+                    self.say(msg);
+                    self.list_rx = None;
+                    self.start_list(ctx);
+                    self.lib_rx = None;
+                    self.start_scan(ctx);
+                    let known: Vec<PathBuf> = self.tree_children.keys().cloned().collect();
+                    for d in known {
+                        self.tree_request(ctx, &d, true);
+                    }
+                }
+                Err(e) => self.toast(crate::tf!("Tókst ekki: {e}", "Didn't work: {e}"), true, None),
+            }
+        } else if self.file_job_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
         // Skrár límdar úr Explorer/Finder: segja frá og sýna þær í safninu.
         if let Some(r) = self.paste_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.paste_rx = None;

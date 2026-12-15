@@ -70,6 +70,16 @@ fn register_open_with(exe_s: &str) -> Result<(), String> {
         changed |= set_changed(&format!("{app}\\SupportedTypes"), Some(ext), "")?;
         changed |= set_changed(&format!("Software\\Classes\\{ext}\\OpenWithProgids"), Some(PROG_ID), "")?;
     }
+    // Klippiverkefni (.rnedit) og verkefni með skrám (.meditz) eru skrár ReelNotes:
+    // tvísmellur í Explorer opnar þau í ReelNotes.
+    let proj = "Software\\Classes\\ReelNotes.Project";
+    changed |= set_changed(proj, None, "ReelNotes project")?;
+    changed |= set_changed(&format!("{proj}\\DefaultIcon"), None, &icon)?;
+    changed |= set_changed(&format!("{proj}\\shell\\open\\command"), None, &cmd)?;
+    for ext in [".rnedit", ".meditz"] {
+        changed |= set_changed(&format!("Software\\Classes\\{ext}"), None, "ReelNotes.Project")?;
+        changed |= set_changed(&format!("{app}\\SupportedTypes"), Some(ext), "")?;
+    }
     if changed {
         notify_shell();
     }

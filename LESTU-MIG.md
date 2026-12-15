@@ -42,6 +42,9 @@
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
   **Margar í einu:** veldu skrárnar með Ctrl/Shift + smelli og gríptu í eina þeirra; þá fara
   allar valdar skrár út saman (merkið við músina segir t.d. „3 skrár“).
+* **Zip-skrár:** veldu skrár og möppur (Ctrl/Shift + smellur virkar líka á möppur og aðrar
+  skrár), hægrismelltu á eina þeirra → **Gera zip-skrá**. Zip-skráin kemur í sömu möppu.
+  Tvísmelltu á zip-skrá (sjást með *Allar skrár*) og veldu möppuna sem á að afpakka henni í.
 * **Afrita og líma við Explorer/Finder:** veldu skrár (eða möppu) í safninu og ýttu á
   **Ctrl+C** (Mac: Cmd+C), eða hægrismelltu → *Afrita*; límdu svo í Explorer/Finder, póst o.s.frv.
   Öfugt: afritaðu skrár í Explorer/Finder og ýttu á **Ctrl+V** í ReelNotes (eða hægrismelltu á
@@ -177,6 +180,10 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    *Skrá → Vista klippiverkefni*) vistar klippinguna sem `.rnedit`-skrá, t.d. á sameiginlega
    drifinu. Hnappurinn sýnir **Save ●** þegar eitthvað er óvistað og **Saved ✔** þegar allt er
    vistað. **Open…** (Ctrl+O) opnar verkefni; það má líka draga `.rnedit`-skrá inn í gluggann.
+   **Með skrám:** í glugganum *Vista klippiverkefni* (fyrsta vistun eða *Vista sem…*) er hakið
+   **Taka skrárnar á tímalínunni með**. Þá fer verkefnið og allar skrárnar á tímalínunni í eina
+   `.meditz`-skrá (zip) sem má senda eða færa. Þegar hún er opnuð (líka með tvísmelli) afpakkar
+   ReelNotes henni í möppu við hlið hennar og opnar verkefnið þaðan.
    Verkefnið man hvar myndböndin eru miðað við verkefnaskrána, svo það opnast líka á annarri
    tölvu (Windows eða Mac) ef möppurnar eru á sama stað á drifinu.
    Ef lokað er (eða nýtt verkefni opnað) með óvistuðum breytingum spyr ReelNotes:
