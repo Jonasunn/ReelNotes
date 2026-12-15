@@ -40,6 +40,14 @@
   í Explorer). Í möpputrénu dugar einn smellur. Hægrismelltu til að *Afrita slóð* eða *Sýna í Explorer / Finder*.
 * **Draga út:** gríptu myndband í safninu og dragðu það út fyrir gluggann yfir í Explorer/Finder, tölvupóst,
   Teams/Slack eða klippiforrit. Skráin er afrituð; frumritið á netdrifinu breytist ekki.
+  **Margar í einu:** veldu skrárnar með Ctrl/Shift + smelli og gríptu í eina þeirra; þá fara
+  allar valdar skrár út saman (merkið við músina segir t.d. „3 skrár“).
+* **Afrita og líma við Explorer/Finder:** veldu skrár (eða möppu) í safninu og ýttu á
+  **Ctrl+C** (Mac: Cmd+C), eða hægrismelltu → *Afrita*; límdu svo í Explorer/Finder, póst o.s.frv.
+  Öfugt: afritaðu skrár í Explorer/Finder og ýttu á **Ctrl+V** í ReelNotes (eða hægrismelltu á
+  möppu / autt svæði → *Líma hér*); þær eru afritaðar inn í möppuna sem er opin. Ekkert er
+  yfirskrifað: ef nafnið er til fær nýja skráin „- afrit“ aftan við. Í klippiflipanum gildir
+  þetta þegar músin er yfir safninu; annars afrita og líma Ctrl+C/V klippur á tímalínunni.
 * Leit og síurnar (Til mín, Opið, …) leita í opnu möppunni og öllum undirmöppum hennar.
 * **Færa myndband:** dragðu það úr listanum og slepptu á möppu (í listanum eða möpputrénu) –
   mappan lýsist upp. Skráin færist (er ekki afrituð) og athugasemdir og teikningar fylgja

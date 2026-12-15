@@ -114,7 +114,7 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     ui_delete_many(app, ctx);
     ui_new_folder(app, ctx);
     app.show_preview(ctx);
-    crate::browser::drag_ghost(ctx);
+    crate::browser::drag_ghost(app, ctx);
     ui_updates(app, ctx);
     crate::panels::ui_toasts(app, ctx);
 }

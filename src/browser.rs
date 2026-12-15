@@ -224,6 +224,34 @@ enum LibAction {
     OpenSystem(PathBuf),
     /// Smellt á aðra skrá: hún er valin (lituð).
     PickFile(PathBuf),
+    /// Setja skrár á klippiborðið (líma í Explorer/Finder).
+    CopyFiles(Vec<PathBuf>),
+    /// Líma skrár af klippiborðinu inn í þessa möppu.
+    PasteInto(PathBuf),
+}
+
+/// „Afrita“ og „Líma“ í hægrismellsvalmyndum safnsins.
+fn copy_button(ui: &mut egui::Ui, files: Vec<PathBuf>, acts: &mut Vec<LibAction>) {
+    let label = if files.len() > 1 { tf!("📋 Afrita {} skrár", "📋 Copy {} files", files.len()) } else { t("📋 Afrita", "📋 Copy").to_string() };
+    if ui
+        .button(label)
+        .on_hover_text(tf!("Svo má líma í {} (Ctrl+V)", "Then paste in {} (Ctrl+V)", file_manager()))
+        .clicked()
+    {
+        acts.push(LibAction::CopyFiles(files));
+        ui.close_menu();
+    }
+}
+
+fn paste_button(ui: &mut egui::Ui, dir: &Path, acts: &mut Vec<LibAction>) {
+    if ui
+        .button(t("📥 Líma hér", "📥 Paste here"))
+        .on_hover_text(tf!("Límir skrár sem voru afritaðar í {} inn í þessa möppu", "Pastes files copied in {} into this folder", file_manager()))
+        .clicked()
+    {
+        acts.push(LibAction::PasteInto(dir.to_path_buf()));
+        ui.close_menu();
+    }
 }
 
 /// Hæð línu í Nánar-sýninni.
@@ -444,6 +472,7 @@ enum FileRow {
 
 pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut acts: Vec<LibAction> = Vec::new();
+    app.lib_rect = Some(ui.max_rect());
     // röð skránna eins og hún var teiknuð síðast (fyrir Shift-val)
     app.lib_order_prev = std::mem::take(&mut app.lib_order);
     let cur_dir = app.browse_root();
@@ -850,6 +879,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                         acts.push(LibAction::NewFolder(dir.clone()));
                         ui.close_menu();
                     }
+                    paste_button(ui, dir, &mut acts);
                 });
             }
         });
@@ -919,6 +949,12 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.lib_multi.clear();
                 app.lib_file_pick = Some(p);
             }
+            LibAction::CopyFiles(v) => app.copy_files_to_clipboard(&v),
+            LibAction::PasteInto(d) => {
+                if !app.paste_files_into(ctx, Some(d)) {
+                    app.say(tf!("Engar skrár á klippiborðinu. Afritaðu fyrst skrár í {}.", "No files on the clipboard. Copy files in {} first.", file_manager()));
+                }
+            }
         }
     }
 }
@@ -941,10 +977,12 @@ fn drop_target(ui: &egui::Ui, resp: &egui::Response, rect: Rect, dir: &Path, act
 }
 
 /// Merki við músina á meðan myndband er dregið („færa í …“ þegar yfir möppu).
-pub fn drag_ghost(ctx: &egui::Context) {
+pub fn drag_ghost(app: &RynirApp, ctx: &egui::Context) {
     let Some(p) = egui::DragAndDrop::payload::<crate::edit::LibDrag>(ctx) else { return };
     let Some(pos) = ctx.pointer_latest_pos() else { return };
-    let name = p.0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    // margar valdar skrár fara allar út saman
+    let n = app.drag_selection(&p.0).len();
+    let name = if n > 1 { tf!("{n} skrár", "{n} files") } else { p.0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
     egui::Area::new(egui::Id::new("lib_drag_ghost"))
         .order(egui::Order::Tooltip)
         .fixed_pos(pos + Vec2::new(14.0, 10.0))
@@ -1056,6 +1094,10 @@ fn folder_row(app: &RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderEntry
         if ui.button(t("📁 Ný mappa hér inni…", "📁 New folder inside…")).clicked() {
             acts.push(LibAction::NewFolder(f.path.clone()));
             ui.close_menu();
+        }
+        if !crate::drives::is_computer(&f.path) {
+            copy_button(ui, vec![f.path.clone()], acts);
+            paste_button(ui, &f.path, acts);
         }
         if ui.button(tf!("Opna í {}", "Open in {}", file_manager())).clicked() {
             acts.push(LibAction::Reveal(f.path.clone()));
@@ -1338,6 +1380,8 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
     }
     if resp.clicked() && !(mods.command || mods.shift) {
         app.lib_anchor = Some(item.path.clone());
+        // myndband valið: Ctrl+C afritar það (ekki möppu eða skrá sem var smellt á áður)
+        app.lib_file_pick = None;
     }
     let many: Vec<PathBuf> = if app.lib_multi.len() > 1 && app.lib_multi.contains(&item.path) { app.lib_multi.clone() } else { Vec::new() };
     resp.context_menu(|ui| {
@@ -1345,6 +1389,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
             // margar valdar: aðgerðir fyrir þær allar
             let vids = many.iter().filter(|p| crate::media::is_video(p)).count();
             ui.label(RichText::new(tf!("{} skrár valdar", "{} files selected", many.len())).small().color(TEXT_DIM));
+            copy_button(ui, many.clone(), acts);
             if vids > 0 && ui.button(tf!("Þjappa {vids} myndböndum", "Compress {vids} videos")).clicked() {
                 acts.push(LibAction::CompressMany(many.clone()));
                 ui.close_menu();
@@ -1390,6 +1435,9 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         if ui.button(tf!("Sýna í {}", "Show in {}", file_manager())).clicked() {
             acts.push(LibAction::Reveal(item.path.clone()));
             ui.close_menu();
+        }
+        if many.is_empty() {
+            copy_button(ui, vec![item.path.clone()], acts);
         }
         if ui.button(t("Afrita slóð", "Copy path")).clicked() {
             acts.push(LibAction::Copy(item.path.display().to_string()));
@@ -1459,6 +1507,7 @@ fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFil
             acts.push(LibAction::Reveal(o.path.clone()));
             ui.close_menu();
         }
+        copy_button(ui, vec![o.path.clone()], acts);
         if ui.button(t("Afrita slóð", "Copy path")).clicked() {
             acts.push(LibAction::Copy(o.path.display().to_string()));
             ui.close_menu();

@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.5.11"
+version = "0.5.12"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -33,17 +33,17 @@ unicode-normalization = "0.1"
 version = "2.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_NetworkManagement_WNet", "Win32_System_Registry"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_NetworkManagement_WNet", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Memory"] }
 raw-window-handle = "0.6"
 # Dráttur út á Windows með skeljaraðgerðum Windows (virkar líka á netdrifum).
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices"] }
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Graphics_Gdi", "Win32_System_Ole", "Win32_System_SystemServices"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
 # „Opna með → ReelNotes“ í Finder (sömu útgáfur og winit notar)
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSArray", "NSURL", "NSString", "NSNotification", "NSThread", "NSObject", "NSEnumerator", "NSAppleEventManager", "NSAppleEventDescriptor"] }
-objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem"] }
 
 [profile.release]
 opt-level = 3

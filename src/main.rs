@@ -3,6 +3,7 @@
 mod app;
 mod audio;
 mod browser;
+mod clip;
 mod compress;
 mod compress_ui;
 mod drives;

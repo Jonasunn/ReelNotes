@@ -267,7 +267,8 @@ pub struct RynirApp {
     pub frame_count: u64,
     pub screenshot_sent: bool,
     /// Skrá sem notandinn byrjaði að draga út úr safninu (send til stýrikerfisins í update).
-    pub pending_drag: Option<PathBuf>,
+    /// Skrár sem á að draga út úr glugganum (allar valdar ef gripið var í eina þeirra).
+    pub pending_drag: Option<Vec<PathBuf>>,
     pub main_tab: MainTab,
     pub edit: crate::edit::EditState,
     /// Klippiforritið í klippiflipanum (búið til þegar flipinn er fyrst opnaður).
@@ -308,6 +309,10 @@ pub struct RynirApp {
     pub lib_multi: Vec<PathBuf>,
     /// Önnur skrá (ekki myndband/mynd) sem var smellt á í safninu („Allar skrár“).
     pub lib_file_pick: Option<PathBuf>,
+    /// Hvar safnið er á skjánum (Ctrl+C/V þar á við skrár, ekki klippur í klippiflipanum).
+    pub lib_rect: Option<egui::Rect>,
+    /// Skrár úr Explorer/Finder sem verið er að líma inn í möppu (fjöldi afritaðra skráa).
+    pub paste_rx: Option<Receiver<Result<usize, String>>>,
     /// Skráin sem Shift-val miðast við.
     pub lib_anchor: Option<PathBuf>,
     /// Röð skránna í listanum (síðasta teikning), fyrir Shift-val.
@@ -505,6 +510,8 @@ impl RynirApp {
             delete_confirm: None,
             lib_multi: Vec::new(),
             lib_file_pick: None,
+            lib_rect: None,
+            paste_rx: None,
             lib_anchor: None,
             lib_order: Vec::new(),
             lib_order_prev: Vec::new(),
@@ -2154,8 +2161,26 @@ impl RynirApp {
             self.settings.show_library = true;
             self.go_to_input(ctx, &s);
         }
+        // (lesið í hverjum ramma svo „var niðri“ haldist rétt; bara þegar glugginn er virkur)
+        let win_ctrl_v = crate::clip::ctrl_v_pressed() && ctx.input(|i| i.focused);
         if ctx.wants_keyboard_input() || self.pending_text.is_some() {
             return;
+        }
+        // Afrita / líma skrár við Explorer/Finder: í Rýna, eða í klippiflipanum þegar músin er
+        // yfir safninu (annars eru Ctrl+C/V klippur á tímalínunni eins og áður).
+        let over_lib = ctx.pointer_hover_pos().zip(self.lib_rect).map(|(p, r)| r.contains(p)).unwrap_or(false);
+        let files_here = self.main_tab == MainTab::Review || over_lib;
+        if files_here && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+            let sel = self.copy_selection();
+            if !sel.is_empty() {
+                self.copy_files_to_clipboard(&sel);
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Copy)));
+            }
+        }
+        let paste_cmd = win_ctrl_v || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+        if files_here && paste_cmd && self.paste_files_into(ctx, None) {
+            // skrár voru á klippiborðinu: ekki líka líma texta / klippur
+            ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
         }
         // Ctrl+V hvar sem er (utan textareita): líma slóð og fara þangað.
         let pasted = ctx.input(|i| {
@@ -2380,9 +2405,84 @@ impl RynirApp {
 }
 
 impl RynirApp {
-    /// Byrjar drátt á skrá út úr glugganum með dráttarkerfi stýrikerfisins.
+    /// Það sem Ctrl/Cmd+C í safninu afritar: allar valdar skrár, eða valin mappa/skrá, eða
+    /// myndbandið sem er opið (valið í klippiflipanum).
+    pub fn copy_selection(&self) -> Vec<PathBuf> {
+        if !self.lib_multi.is_empty() {
+            let mut v = self.lib_multi.clone();
+            let order = &self.lib_order_prev;
+            v.sort_by_key(|p| order.iter().position(|o| o == p).unwrap_or(usize::MAX));
+            return v;
+        }
+        if let Some(f) = self.lib_file_pick.clone() {
+            return vec![f];
+        }
+        let cur = if self.main_tab == MainTab::Edit { self.edit_pick.clone() } else { self.player.as_ref().map(|p| p.info.path.clone()) };
+        cur.into_iter().collect()
+    }
+
+    /// Setur skrárnar á klippiborðið (má líma þær í Explorer/Finder).
+    pub fn copy_files_to_clipboard(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        match crate::clip::copy_files(paths) {
+            Ok(()) => {
+                let n = paths.len();
+                let msg = if n == 1 {
+                    crate::tf!("{} afrituð – límdu hana í {}", "{} copied – paste it in {}", paths[0].file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), crate::browser::file_manager())
+                } else {
+                    crate::tf!("{n} skrár afritaðar – límdu þær í {}", "{n} files copied – paste them in {}", crate::browser::file_manager())
+                };
+                self.say(msg);
+            }
+            Err(e) => self.say(crate::tf!("Ekki tókst að afrita: {e}", "Couldn't copy: {e}")),
+        }
+    }
+
+    /// Límir skrár af klippiborðinu (afritaðar í Explorer/Finder) inn í `dir`.
+    /// Skilar `false` ef engar skrár voru á klippiborðinu.
+    pub fn paste_files_into(&mut self, ctx: &egui::Context, dir: Option<PathBuf>) -> bool {
+        let files = crate::clip::clipboard_files();
+        if files.is_empty() {
+            return false;
+        }
+        let Some(dir) = dir.or_else(|| self.browse_root()).filter(|d| !crate::drives::is_computer(d) && d.is_dir()) else {
+            self.say(crate::i18n::t("Opnaðu fyrst möppu í safninu til að líma skrárnar í.", "First open a folder in the library to paste the files into."));
+            return true;
+        };
+        if self.paste_rx.is_some() {
+            self.say(crate::i18n::t("Bíddu, enn er verið að líma.", "Wait, still pasting."));
+            return true;
+        }
+        let n = files.len();
+        self.say(if n == 1 { crate::i18n::t("Límir skrá…", "Pasting file…").to_string() } else { crate::tf!("Límir {n} skrár…", "Pasting {n} files…") });
+        let (tx, rx) = channel();
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::clip::paste_into(&files, &dir));
+            c.request_repaint();
+        });
+        self.paste_rx = Some(rx);
+        true
+    }
+
+    /// Skrárnar sem fylgja þegar gripið er í `grabbed`: allar valdar skrár ef hún er ein
+    /// þeirra (Ctrl/Shift + smellur), annars bara hún. Í sömu röð og í listanum.
+    pub fn drag_selection(&self, grabbed: &Path) -> Vec<PathBuf> {
+        if self.lib_multi.len() > 1 && self.lib_multi.iter().any(|p| p == grabbed) {
+            let mut v = self.lib_multi.clone();
+            let order = &self.lib_order_prev;
+            v.sort_by_key(|p| order.iter().position(|o| o == p).unwrap_or(usize::MAX));
+            v
+        } else {
+            vec![grabbed.to_path_buf()]
+        }
+    }
+
+    /// Byrjar drátt á skrám út úr glugganum með dráttarkerfi stýrikerfisins.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    fn start_os_drag(&mut self, frame: &eframe::Frame, path: PathBuf) {
+    fn start_os_drag(&mut self, frame: &eframe::Frame, paths: Vec<PathBuf>) {
         let done = self.drag_done.clone();
         let finish = |ok: bool| {
             let _ = ok;
@@ -2393,25 +2493,29 @@ impl RynirApp {
         {
             // Slóðin er notuð eins og hún birtist (t.d. Y:\…). Ef hún er breytt í \\netþjónn\…
             // getur skel Windows ekki alltaf undirbúið hana (gerðist á netdrifum).
-            let path = std::path::absolute(&path).unwrap_or(path);
-            let path = {
-                let s = path.display().to_string();
-                match s.strip_prefix(r"\\?\UNC\") {
-                    Some(rest) => PathBuf::from(format!(r"\\{rest}")),
-                    None => PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s)),
-                }
-            };
+            let paths: Vec<PathBuf> = paths
+                .into_iter()
+                .map(|path| {
+                    let path = std::path::absolute(&path).unwrap_or(path);
+                    let s = path.display().to_string();
+                    match s.strip_prefix(r"\\?\UNC\") {
+                        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
+                        None => PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s)),
+                    }
+                })
+                .collect();
             // Prófun án músar: aðeins undirbúa dráttinn (aldrei sleppa skrá neins staðar).
             if let Ok(out) = std::env::var("RYNIR_TEST_DRAG_OUT") {
-                let r = win_drag::prepare(&path).map(|_| ());
-                let _ = std::fs::write(out, format!("{}\n{:?}\n", path.display(), r));
+                let r = win_drag::prepare(&paths).map(|d| win_drag::file_count(&d));
+                let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                let _ = std::fs::write(out, format!("{}\n{:?}\n", names.join("\n"), r));
                 finish(r.is_ok());
                 return;
             }
             // Á meðan dregið er keyrir Windows eigin skilaboðalykkju; þá er WM_PAINT gleypt
             // svo glugginn biðji ekki endalaust um að teikna sig aftur.
             let _guard = win_drag::PaintGuard::new(frame);
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| win_drag::shell_drag(frame, &path)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| win_drag::shell_drag(frame, &paths)));
             let ok = matches!(r, Ok(Ok(())));
             if !ok {
                 let why = match r {
@@ -2429,12 +2533,12 @@ impl RynirApp {
 
         #[cfg(target_os = "macos")]
         {
-            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            let paths: Vec<PathBuf> = paths.into_iter().map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();
             let d2 = done.clone();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 drag::start_drag(
                     frame,
-                    drag::DragItem::Files(vec![path]),
+                    drag::DragItem::Files(paths),
                     drag::Image::Raw(drag_icon_png()),
                     move |_result, _pos| d2.store(true, std::sync::atomic::Ordering::SeqCst),
                     drag::Options::default(),
@@ -2448,7 +2552,7 @@ impl RynirApp {
 }
 
 #[cfg(windows)]
-mod win_drag {
+pub(crate) mod win_drag {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
@@ -2465,28 +2569,76 @@ mod win_drag {
         DefSubclassProc(hwnd, msg, w, l)
     }
 
-    /// Býr til gagnahlut skeljarinnar fyrir skrána (sama og Explorer notar þegar dregið er).
-    pub fn prepare(path: &std::path::Path) -> Result<windows::Win32::System::Com::IDataObject, String> {
-        use windows::core::HSTRING;
-        use windows::Win32::System::Com::{IBindCtx, IDataObject};
+    /// Býr til gagnahlut skeljarinnar fyrir skrárnar (sama og Explorer notar þegar ein eða
+    /// fleiri skrár eru dregnar).
+    pub fn prepare(paths: &[std::path::PathBuf]) -> Result<windows::Win32::System::Com::IDataObject, String> {
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
         use windows::Win32::System::Ole::OleInitialize;
-        use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
+        use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+        use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHParseDisplayName};
         unsafe {
             // Venjulega þegar gert af winit; S_FALSE ef svo er.
             let _ = OleInitialize(None);
-            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>)
-                .map_err(|e| format!("{} ({})", e.message(), path.display()))?;
-            item.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject).map_err(|e| e.message().to_string())
+            if paths.len() == 1 {
+                let path = &paths[0];
+                let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>)
+                    .map_err(|e| format!("{} ({})", e.message(), path.display()))?;
+                return item.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject).map_err(|e| e.message().to_string());
+            }
+            // Margar skrár: ein „IDList“ á hverja, saman í fylki sem skelin gerir gagnahlut úr.
+            let mut pidls: Vec<*mut ITEMIDLIST> = Vec::with_capacity(paths.len());
+            let mut err = None;
+            for p in paths {
+                let name = HSTRING::from(p.as_os_str());
+                let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                match SHParseDisplayName(PCWSTR(name.as_ptr()), None::<&IBindCtx>, &mut pidl, 0, None) {
+                    Ok(()) if !pidl.is_null() => pidls.push(pidl),
+                    Ok(()) => {}
+                    Err(e) => {
+                        err = Some(format!("{} ({})", e.message(), p.display()));
+                        break;
+                    }
+                }
+            }
+            let result = match err {
+                Some(e) => Err(e),
+                None => {
+                    let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
+                    SHCreateShellItemArrayFromIDLists(&list)
+                        .and_then(|arr: IShellItemArray| arr.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject))
+                        .map_err(|e| e.message().to_string())
+                }
+            };
+            for p in pidls {
+                CoTaskMemFree(Some(p as *const core::ffi::c_void));
+            }
+            result
         }
     }
 
-    /// Dregur skrána út með dráttarkerfi skeljarinnar. Aðeins afritun eða flýtileið er
-    /// leyfð, svo skráin getur aldrei færst af sameiginlega drifinu.
-    pub fn shell_drag(frame: &eframe::Frame, path: &std::path::Path) -> Result<(), String> {
+    /// Hve margar skrár gagnahluturinn ber (eins og Explorer les þær, CF_HDROP). Fyrir prófun.
+    pub fn file_count(data: &windows::Win32::System::Com::IDataObject) -> u32 {
+        use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Ole::ReleaseStgMedium;
+        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+        const CF_HDROP: u16 = 15;
+        let fmt = FORMATETC { cfFormat: CF_HDROP, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        unsafe {
+            let Ok(mut med) = data.GetData(&fmt) else { return 0 };
+            let n = DragQueryFileW(HDROP(med.u.hGlobal.0), u32::MAX, None);
+            ReleaseStgMedium(&mut med);
+            n
+        }
+    }
+
+    /// Dregur skrárnar út með dráttarkerfi skeljarinnar. Aðeins afritun eða flýtileið er
+    /// leyfð, svo skrárnar geta aldrei færst af sameiginlega drifinu.
+    pub fn shell_drag(frame: &eframe::Frame, paths: &[std::path::PathBuf]) -> Result<(), String> {
         use windows::Win32::Foundation::HWND as WHWND;
         use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY, DROPEFFECT_LINK};
         use windows::Win32::UI::Shell::SHDoDragDrop;
-        let data = prepare(path)?;
+        let data = prepare(paths)?;
         let RawWindowHandle::Win32(h) = frame.window_handle().map_err(|e| e.to_string())?.as_raw() else {
             return Err("no window".into());
         };
@@ -2495,6 +2647,27 @@ mod win_drag {
             SHDoDragDrop(hwnd, &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_LINK)
                 .map(|_| ())
                 .map_err(|e| e.message().to_string())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn several_files_go_out_together() {
+            let dir = std::env::temp_dir().join(format!("rn-drag-test-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let files: Vec<std::path::PathBuf> = ["a.mp4", "b.mov", "c.png"].iter().map(|n| dir.join(n)).collect();
+            for f in &files {
+                std::fs::write(f, b"x").unwrap();
+            }
+            let all = super::prepare(&files).expect("data object for three files");
+            assert_eq!(super::file_count(&all), 3, "Explorer must receive all three files");
+            let one = super::prepare(&files[..1]).expect("data object for one file");
+            assert_eq!(super::file_count(&one), 1);
+            for f in &files {
+                let _ = std::fs::remove_file(f);
+            }
+            let _ = std::fs::remove_dir(&dir);
         }
     }
 
@@ -2726,15 +2899,16 @@ impl eframe::App for RynirApp {
             }
         }
         if self.frame_count == 30 {
-            if let Some(p) = std::env::var_os("RYNIR_TEST_DRAG") {
-                self.pending_drag = Some(PathBuf::from(p));
+            // (fleiri skrár aðskildar með „|“)
+            if let Some(p) = std::env::var("RYNIR_TEST_DRAG").ok() {
+                self.pending_drag = Some(p.split('|').map(PathBuf::from).collect());
             }
         }
-        if let Some(path) = self.pending_drag.take() {
+        if let Some(paths) = self.pending_drag.take().filter(|p| !p.is_empty()) {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
-            self.start_os_drag(_frame, path);
+            self.start_os_drag(_frame, paths);
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            let _ = path;
+            let _ = paths;
             ctx.request_repaint();
         }
 
@@ -2867,7 +3041,7 @@ impl eframe::App for RynirApp {
             });
             if outside {
                 if let Some(d) = egui::DragAndDrop::take_payload::<crate::edit::LibDrag>(ctx) {
-                    self.pending_drag = Some(d.0.clone());
+                    self.pending_drag = Some(self.drag_selection(&d.0));
                 }
             }
         }
@@ -2909,6 +3083,22 @@ impl eframe::App for RynirApp {
             }
         }
         self.pump_compress(ctx);
+        // Skrár límdar úr Explorer/Finder: segja frá og sýna þær í safninu.
+        if let Some(r) = self.paste_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.paste_rx = None;
+            match r {
+                Ok(n) => {
+                    self.say(if n == 1 { crate::i18n::t("1 skrá límd inn", "1 file pasted").to_string() } else { crate::tf!("{n} skrár límdar inn", "{n} files pasted") });
+                    self.list_rx = None;
+                    self.start_list(ctx);
+                    self.lib_rx = None;
+                    self.start_scan(ctx);
+                }
+                Err(e) => self.toast(crate::tf!("Ekki tókst að líma: {e}", "Couldn't paste: {e}"), true, None),
+            }
+        } else if self.paste_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
 
         crate::ui::draw(self, ctx);
 
