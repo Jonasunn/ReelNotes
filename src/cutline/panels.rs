@@ -1417,7 +1417,10 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
                     ui.end_row();
                 });
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
+            // skjákortið (sama stilling og í Stillingum)
+            crate::hw::ui_toggle(ui, crate::cutline::media::tool("ffmpeg").as_deref());
+            ui.add_space(4.0);
             let (w, h) = crate::cutline::export::output_size(&app.project, app.export.settings.resolution);
             ui.label(RichText::new(format!("{w}×{h} · {}", timecode(app.project.duration()))).size(11.0).color(theme::TEXT_FAINT));
             if !app.ffmpeg_ok {

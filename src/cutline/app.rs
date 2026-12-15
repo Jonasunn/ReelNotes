@@ -1237,7 +1237,7 @@ impl App {
             }
             if let Some(r) = &self.export.result {
                 let line = match r {
-                    Ok(p) => format!("OK {}", p.display()),
+                    Ok(p) => format!("OK {} gpu={:?}", p.display(), crate::hw::found().flatten().filter(|_| crate::hw::enabled()).map(|g| g.label())),
                     Err(e) => format!("FAILED {e}"),
                 };
                 let f = dir.join("result.txt");

@@ -14,6 +14,60 @@
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- Finder: "Open With > ReelNotes" for videos and pictures (never made the default app) -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Video</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.movie</string>
+        <string>public.mpeg-4</string>
+        <string>com.apple.quicktime-movie</string>
+        <string>public.avi</string>
+        <string>org.matroska.mkv</string>
+        <string>org.webmproject.webm</string>
+        <string>public.mpeg-2-transport-stream</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Video file</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>mkv</string>
+        <string>webm</string>
+        <string>mxf</string>
+        <string>mts</string>
+        <string>m2ts</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Picture</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.jpeg</string>
+        <string>public.png</string>
+        <string>public.tiff</string>
+        <string>com.microsoft.bmp</string>
+        <string>org.webmproject.webp</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>ReelNotes edit project</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>rnedit</string>
+      </array>
+    </dict>
+  </array>
   <key>NSNetworkVolumesUsageDescription</key><string>ReelNotes opnar myndbönd og athugasemdir á sameiginlega netdrifinu.</string>
   <key>NSRemovableVolumesUsageDescription</key><string>ReelNotes opnar myndbönd af ytri diskum.</string>
   <key>NSDesktopFolderUsageDescription</key><string>ReelNotes opnar myndbönd sem liggja á skjáborðinu.</string>

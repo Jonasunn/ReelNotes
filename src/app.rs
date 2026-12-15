@@ -381,6 +381,15 @@ impl RynirApp {
         // Prófun: RYNIR_TEST_FFMPEG_DIR=<mappa> notar ffmpeg úr þessari möppu.
         let ff_dir = std::env::var("RYNIR_TEST_FFMPEG_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| settings.ffmpeg_dir.clone());
         let tools = Tools::find(&ff_dir);
+        // Skjákortið (GPU): kveikt eins og síðast; prófað í bakgrunni hvaða kort virkar.
+        // (prófun: RYNIR_TEST_GPU=1 kveikir á því)
+        if std::env::var_os("RYNIR_TEST_GPU").is_some() {
+            settings.gpu = true;
+        }
+        crate::hw::set_enabled(settings.gpu);
+        if let (true, Some(t)) = (settings.gpu, tools.as_ref()) {
+            crate::hw::detect_in_background(t.ffmpeg.clone());
+        }
 
         let (thumb_tx, req_rx) = channel::<(Tools, PathBuf)>();
         let (res_tx, thumb_rx) = channel::<(PathBuf, Option<FrameImg>)>();
@@ -2805,6 +2814,22 @@ impl eframe::App for RynirApp {
                 crate::ping::os_cleanup();
                 if let Some(l) = &self.lan {
                     l.bye();
+                }
+            }
+        }
+        // hakið fyrir skjákortið er líka í útflutningsglugganum: geyma valið í stillingunum
+        self.settings.gpu = crate::hw::enabled();
+        // Mac: skrár úr Finder („Opna með → ReelNotes“): mappan opnast í safninu og skráin líka
+        #[cfg(target_os = "macos")]
+        {
+            crate::mac_open::set_ctx(ctx);
+            for p in crate::mac_open::take() {
+                if is_edit_project(&p) {
+                    self.main_tab = MainTab::Edit;
+                    self.editor_mut().open_project_at(Some(p));
+                } else {
+                    let s = p.display().to_string();
+                    self.go_to_input(ctx, &s);
                 }
             }
         }

@@ -116,6 +116,9 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     let tmp = std::env::temp_dir().join(format!("cutline_export_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let mut args: Vec<String> = vec!["-v".into(), "error".into(), "-y".into()];
+    // Skjákortið (ef kveikt er á því í Stillingum): les myndböndin og kóðar útkomuna.
+    let gpu = crate::hw::active(&ff);
+    let hwaccel: Vec<String> = if gpu.is_some() { vec!["-hwaccel".into(), "auto".into()] } else { vec![] };
     let mut graph: Vec<String> = vec![];
     let mut n_in = 0usize;
     let bg = p.background;
@@ -165,6 +168,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                                     args.extend(["-ss".into(), format!("{f:.3}"), "-t".into(), "1".into(), "-i".into(), path.to_string_lossy().into()]);
                                     chain.push(format!("trim=end_frame=1,setpts=PTS-STARTPTS,fps={fps},tpad=stop_mode=clone:stop_duration={:.3}", c.dur + 1.0));
                                 } else {
+                                    args.extend(hwaccel.iter().cloned());
                                     args.extend(["-ss".into(), format!("{:.3}", c.src_in), "-t".into(), format!("{:.3}", c.src_len()), "-i".into(), path.to_string_lossy().into()]);
                                     if c.reverse {
                                         chain.push("reverse".into());
@@ -338,12 +342,20 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
         (1, true) => 25,
         (_, true) => 21,
     };
-    if s.hevc {
-        args.extend(["-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into()]);
+    // kóðun á örgjörvanum (x264/x265), eins og alltaf áður
+    let mut sw_codec: Vec<String> = if s.hevc {
+        vec!["-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into()]
     } else {
-        args.extend(["-c:v".into(), "libx264".into()]);
+        vec!["-c:v".into(), "libx264".into()]
+    };
+    sw_codec.extend(["-preset".into(), "medium".into(), "-crf".into(), crf.to_string(), "-pix_fmt".into(), "yuv420p".into()]);
+    let codec_at = args.len();
+    match gpu {
+        Some(g) => args.extend(crate::hw::video_args(g, s.hevc, Some(crf))),
+        None => args.extend(sw_codec.iter().cloned()),
     }
-    args.extend(["-preset".into(), "medium".into(), "-crf".into(), crf.to_string(), "-pix_fmt".into(), "yuv420p".into(), "-r".into(), fps.to_string()]);
+    let codec_end = args.len();
+    args.extend(["-r".into(), fps.to_string()]);
     args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-t".into(), format!("{total:.3}")]);
     let ext = if s.mov { "mov" } else { "mp4" };
     let _ = std::fs::create_dir_all(&s.folder);
@@ -361,40 +373,62 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     let out = std::path::absolute(&out).unwrap_or(out);
     args.push(out.to_string_lossy().into());
 
-    let (tx, rx) = channel();
-    let mut child = command(&ff)
-        .current_dir(&tmp)
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    std::thread::spawn(move || {
-        let err_thread = std::thread::spawn(move || {
-            let mut s = String::new();
-            for l in BufReader::new(stderr).lines().map_while(Result::ok) {
-                s.push_str(&l);
-                s.push('\n');
+    // Ef skjákortið bregst (rekill, of stór mynd o.s.frv.) er reynt aftur á örgjörvanum.
+    let sw_args: Option<Vec<String>> = gpu.map(|_| {
+        let mut v: Vec<String> = Vec::with_capacity(args.len());
+        let mut it = args[..codec_at].iter();
+        while let Some(a) = it.next() {
+            if a == "-hwaccel" {
+                it.next();
+                continue;
             }
-            s
-        });
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
-                if let Ok(us) = v.trim().parse::<f64>() {
-                    let _ = tx.send(ExportMsg::Progress(((us / 1e6) / total).clamp(0.0, 1.0) as f32));
+            v.push(a.clone());
+        }
+        v.extend(sw_codec.iter().cloned());
+        v.extend(args[codec_end..].iter().cloned());
+        v
+    });
+
+    let (tx, rx) = channel();
+    let run_once = {
+        let (ff, tmp, tx) = (ff.clone(), tmp.clone(), tx.clone());
+        move |args: &[String]| -> Result<(bool, String), String> {
+            let mut child = command(&ff).current_dir(&tmp).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+            let stdout = child.stdout.take().unwrap();
+            let stderr = child.stderr.take().unwrap();
+            let err_thread = std::thread::spawn(move || {
+                let mut s = String::new();
+                for l in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    s.push_str(&l);
+                    s.push('\n');
+                }
+                s
+            });
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
+                    if let Ok(us) = v.trim().parse::<f64>() {
+                        let _ = tx.send(ExportMsg::Progress(((us / 1e6) / total).clamp(0.0, 1.0) as f32));
+                    }
                 }
             }
+            let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+            Ok((ok, err_thread.join().unwrap_or_default()))
         }
-        let status = child.wait();
-        let err = err_thread.join().unwrap_or_default();
+    };
+    std::thread::spawn(move || {
+        let mut result = run_once(&args);
+        if let (Ok((false, _)), Some(sw)) = (&result, &sw_args) {
+            let _ = std::fs::remove_file(&out);
+            let _ = tx.send(ExportMsg::Progress(0.0));
+            result = run_once(sw);
+        }
         let _ = std::fs::remove_dir_all(&tmp);
-        match status {
-            Ok(st) if st.success() => {
+        let (ok, err) = result.unwrap_or_else(|e| (false, e));
+        match ok {
+            true => {
                 let _ = tx.send(ExportMsg::Done(out));
             }
-            _ => {
+            false => {
                 let short: String = err.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
                 let _ = tx.send(ExportMsg::Failed(if short.is_empty() { tt("FFmpeg stopped with an error.").into() } else { short }));
             }

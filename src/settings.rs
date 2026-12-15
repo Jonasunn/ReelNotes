@@ -96,6 +96,8 @@ pub struct Settings {
     /// Röðun í töflunni: 0 nafn, 1 breytt, 2 tegund, 3 stærð.
     pub lib_sort: u8,
     pub lib_sort_desc: bool,
+    /// Nota skjákortið (GPU) til að flytja út og þjappa.
+    pub gpu: bool,
 }
 
 pub const NOTE_FONT_MIN: f32 = 8.0;
@@ -143,6 +145,7 @@ impl Default for Settings {
             lib_details: false,
             lib_sort: 0,
             lib_sort_desc: false,
+            gpu: false,
         }
     }
 }

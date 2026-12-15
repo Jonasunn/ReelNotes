@@ -385,7 +385,10 @@ fn build_args(
     length: Option<f64>,
     video_kbps: Option<u32>,
     pass: Option<(u8, &Path)>,
+    gpu: Option<crate::hw::Gpu>,
 ) -> Vec<String> {
+    // skjákortið kóðar bara H.264/H.265 í einni umferð (tvær umferðir þurfa x264/x265)
+    let gpu = gpu.filter(|_| pass.is_none() && matches!(st.encoder, Encoder::X264 | Encoder::X265));
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]
         .iter()
         .map(|x| x.to_string())
@@ -395,6 +398,10 @@ fn build_args(
     }
     if let Some(t) = length.or(st.max_seconds) {
         a.extend(["-t".into(), format!("{t:.3}")]);
+    }
+    if gpu.is_some() {
+        // skjákortið les líka myndbandið (fljótlegra með stórar 4K / HEVC skrár)
+        a.extend(["-hwaccel".into(), "auto".into()]);
     }
     a.push("-i".into());
     a.push(input.display().to_string());
@@ -415,7 +422,15 @@ fn build_args(
             a.extend(["-fpsmax".into(), f.to_string()]);
         }
     }
+    let hw_crf = match (st.rate, video_kbps) {
+        (Rate::Quality(rf), None) => Some(rf.round().max(0.0) as u32),
+        (Rate::MaxSize(_), None) => Some(23),
+        _ => None,
+    };
     match st.encoder {
+        Encoder::X264 | Encoder::X265 if gpu.is_some() => {
+            a.extend(crate::hw::video_args(gpu.unwrap(), matches!(st.encoder, Encoder::X265), hw_crf));
+        }
         Encoder::X264 => {
             a.extend(["-c:v", "libx264", "-preset"].iter().map(|x| x.to_string()));
             a.push(if st.speed.is_empty() { "medium".into() } else { st.speed.clone() });
@@ -448,6 +463,8 @@ fn build_args(
                     a.extend(["-pass:v".into(), n.to_string(), "-passlogfile:v".into(), log.display().to_string()]);
                 }
             }
+            // (á skjákortinu eru gæðin þegar sett í video_args)
+            (Rate::Quality(_), None) | (Rate::MaxSize(_), None) if gpu.is_some() => {}
             (Rate::Quality(rf), None) => a.extend(["-crf".into(), format!("{rf}")]),
             (Rate::MaxSize(_), None) => a.extend(["-crf".into(), "23".into()]),
         }
@@ -734,9 +751,9 @@ fn run(
                 // Þjappað aftur með lægri bitahraða ef skráin fer yfir mörkin.
                 for attempt in 1..=3 {
                     let pre = if attempt > 1 { tf!("Tilraun {attempt} · ", "Attempt {attempt} · ") } else { String::new() };
-                    let p1 = build_args(info, st, &source, &tmp, None, None, Some(kbps), Some((1, &log)));
+                    let p1 = build_args(info, st, &source, &tmp, None, None, Some(kbps), Some((1, &log)), None);
                     run_ffmpeg(tools, &p1, secs, cancel, progress, (0.0, 0.5), &tf!("{pre}Umferð 1 af 2 · ", "{pre}Pass 1 of 2 · "))?;
-                    let p2 = build_args(info, st, &source, &tmp, None, None, Some(kbps), Some((2, &log)));
+                    let p2 = build_args(info, st, &source, &tmp, None, None, Some(kbps), Some((2, &log)), None);
                     run_ffmpeg(tools, &p2, secs, cancel, progress, (0.5, 1.0), &tf!("{pre}Umferð 2 af 2 · ", "{pre}Pass 2 of 2 · "))?;
                     size = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
                     if size <= limit || size == 0 {
@@ -752,8 +769,17 @@ fn run(
                 Ok(size)
             }
             _ => {
-                let args = build_args(info, st, &source, &tmp, None, None, None, None);
-                run_ffmpeg(tools, &args, secs, cancel, progress, (0.0, 1.0), "")?;
+                // Skjákortið ef kveikt er á því; ef það bregst er þjappað aftur á örgjörvanum.
+                let gpu = crate::hw::active(&tools.ffmpeg);
+                let args = build_args(info, st, &source, &tmp, None, None, None, None, gpu);
+                match run_ffmpeg(tools, &args, secs, cancel, progress, (0.0, 1.0), "") {
+                    Err(_) if gpu.is_some() && !cancel.load(Ordering::Relaxed) => {
+                        let _ = std::fs::remove_file(&tmp);
+                        let args = build_args(info, st, &source, &tmp, None, None, None, None, None);
+                        run_ffmpeg(tools, &args, secs, cancel, progress, (0.0, 1.0), "")?;
+                    }
+                    r => r?,
+                }
                 Ok(std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0))
             }
         }
@@ -830,7 +856,7 @@ pub fn estimate(tools: &Tools, info: &MediaInfo, st: &Settings, cancel: &AtomicB
     for (i, ss) in starts.iter().enumerate() {
         let len = if starts.len() == 1 { secs } else { clip };
         let tmp = std::env::temp_dir().join(format!("rynir-best-{}-{i}.{}", std::process::id(), est.container.ext()));
-        let args = build_args(info, &est, &info.path, &tmp, Some(*ss), Some(len), None, None);
+        let args = build_args(info, &est, &info.path, &tmp, Some(*ss), Some(len), None, None, crate::hw::active(&tools.ffmpeg));
         let r = run_ffmpeg(tools, &args, len, cancel, &progress, (0.0, 1.0), "");
         let size = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
         let _ = std::fs::remove_file(&tmp);

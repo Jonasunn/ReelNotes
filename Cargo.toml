@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.5.8"
+version = "0.5.9"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -40,6 +40,10 @@ windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_Shell", 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+# „Opna með → ReelNotes“ í Finder (sömu útgáfur og winit notar)
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSArray", "NSURL", "NSString", "NSNotification", "NSThread", "NSObject", "NSEnumerator"] }
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder", "NSRunningApplication"] }
 
 [profile.release]
 opt-level = 3

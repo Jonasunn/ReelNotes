@@ -36,6 +36,9 @@ internet is down. The interface is in **Icelandic** and **English**.
 - Right-click a video or picture in Windows Explorer → **Open with ReelNotes**,
   **Compress for Púls Media** or **Remove metadata**. If ReelNotes is already open, the file
   goes to that window.
+- **Open with → ReelNotes** in Explorer (Windows) and Finder (Mac) for videos (mp4, mov, mkv,
+  avi, webm, mxf, mts …) and pictures. ReelNotes is added to the list without becoming the
+  default app; the file's folder opens in the library together with the file.
 
 ### 2. Review: watch, draw and write notes
 
@@ -101,6 +104,11 @@ internet is down. The interface is in **Icelandic** and **English**.
   small enough for a web banner (under 2.5 MB). Several videos can be compressed at once.
 - **Remove metadata** from pictures: a clean copy without EXIF/GPS, XMP, C2PA or AI labels goes
   into a *Hreinsað* folder. The original is not touched.
+- **Graphics card (GPU) acceleration:** tick *Use the graphics card* in **Settings** (or in the
+  Export window) and export and compression use NVIDIA (NVENC), Intel Quick Sync, AMD (AMF) or
+  Apple VideoToolbox to read and encode the video, often several times faster. ReelNotes tests
+  which card works; if it fails it falls back to the processor by itself. Exact-size compression
+  (like the 2.5 MB web banner) still uses the processor's two-pass encoding.
 - **Quiet updates:** *Help → Check for updates* downloads the new version from GitHub, installs it
   in the background without any installer windows or questions, keeps all settings, and
   reopens ReelNotes.

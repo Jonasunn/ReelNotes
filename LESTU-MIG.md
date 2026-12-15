@@ -49,8 +49,12 @@
 * **Úr Explorer:** þegar ReelNotes hefur verið opnað einu sinni bætast tveir valkostir við
   hægrismellsvalmyndina á .mp4- og .mov-skrám í Explorer: **Opna með ReelNotes** og
   **Þjappa fyrir Púls Media**. Ef ReelNotes er þegar opið fer skráin þangað (enginn nýr
-  gluggi). Á Windows 11 eru þeir undir *Sýna fleiri valkosti* (Shift+F10). Á Mac er þetta
-  ekki komið enn.
+  gluggi). Á Windows 11 eru þeir undir *Sýna fleiri valkosti* (Shift+F10).
+* **Opna með → ReelNotes:** hægrismelltu á myndband (mp4, mov, mkv, avi, webm, mxf …) eða mynd
+  í Explorer → *Opna með* (Open with) → **ReelNotes**. Á Mac: hægrismella í Finder → *Opna með*
+  → **ReelNotes** (eftir að ReelNotes hefur verið sett í *Forrit* / Applications). Mappan opnast
+  í safninu og skráin líka. ReelNotes verður ekki sjálfgefna forritið fyrir skrárnar, það
+  bætist bara í listann.
 * **Hvað sést og hvernig:** undir leitarreitnum velur þú **Margmiðlun** (bara myndbönd og
   myndir) eða **Allar skrár**, og **Listi** (smámyndir og staða) eða **Nánar** (tafla eins og
   „Details“ í Explorer: Nafn, Breytt, Tegund, Stærð). Smelltu á dálkheiti til að raða, aftur til
@@ -202,6 +206,14 @@ breytast ekki.
 3. Þegar allt er lagað stendur „Allt lagað – tilbúið til samþykktar“ og sá sem ber ábyrgð
    smellir á **Samþykkt**. Allir sjá græna merkið strax.
 4. Ef einhver skrifar nýja athugasemd eftir samþykkt opnast ferlið sjálfkrafa aftur.
+
+## Skjákortið (GPU) – hraðari útflutningur og þjöppun
+Hakaðu við **Nota skjákortið (GPU)** í *Stillingum* (eða í *Flytja út*-glugganum). Þá les
+skjákortið myndböndin og kóðar útkomuna – NVIDIA (NVENC), Intel Quick Sync, AMD (AMF) eða Apple
+VideoToolbox – sem er oft margfalt hraðara. ReelNotes prófar sjálft hvaða kort virkar og segir
+frá því undir hakinu. Ef kóðunin á skjákortinu bregst er sjálfkrafa notaður örgjörvinn eins og
+áður. Skráin getur orðið aðeins stærri við sömu gæði. Þjöppun í nákvæma stærð (t.d. Púls-borði
+undir 2,5 MB) notar áfram örgjörvann, því þar þarf tvær umferðir.
 
 ## Uppfærslur
 *Hjálp → Leita að uppfærslum…* ber útgáfuna saman við nýjustu útgáfu á GitHub

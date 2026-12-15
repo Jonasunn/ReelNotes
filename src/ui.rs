@@ -1505,6 +1505,12 @@ fn ui_settings(app: &mut RynirApp, ctx: &egui::Context) {
                 ui.end_row();
             });
             ui.separator();
+            // Vélbúnaðarhröðun (skjákortið) við útflutning og þjöppun
+            let ff = app.tools.as_ref().map(|t| t.ffmpeg.clone());
+            if crate::hw::ui_toggle(ui, ff.as_deref()) {
+                app.settings.gpu = crate::hw::enabled();
+            }
+            ui.separator();
             match &app.tools {
                 Some(t) => ui.label(RichText::new(format!("✔ ffmpeg: {}", t.ffmpeg.display())).small().color(DONE)),
                 None => ui.label(RichText::new(t("✖ ffmpeg fannst ekki", "✖ ffmpeg not found")).small().color(OPEN_RED)),

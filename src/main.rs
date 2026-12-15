@@ -10,8 +10,11 @@ mod cutline;
 #[allow(dead_code)]
 mod edit;
 mod edit_fx;
+mod hw;
 mod i18n;
 mod lan;
+#[cfg(target_os = "macos")]
+mod mac_open;
 mod export;
 mod library;
 mod media;
@@ -223,6 +226,8 @@ fn main() -> eframe::Result<()> {
         }
     }
     if let Some(preset) = args.compress.clone() {
+        // sama stilling og í glugganum: skjákortið ef kveikt er á því (prófun: RYNIR_TEST_GPU=1)
+        hw::set_enabled(settings::Settings::load().gpu || std::env::var_os("RYNIR_TEST_GPU").is_some());
         let Some(video) = args.open.clone() else {
             eprintln!("Notkun: --compress <forstilling> --open <myndband> (--out <skrá> | --overwrite)");
             std::process::exit(2);
@@ -309,6 +314,9 @@ fn main() -> eframe::Result<()> {
         })),
         ..Default::default()
     };
+    // Mac: taka við skrám úr Finder („Opna með → ReelNotes“)
+    #[cfg(target_os = "macos")]
+    mac_open::install();
     eframe::run_native(
         "Rýnir",
         options,
