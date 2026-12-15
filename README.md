@@ -2,6 +2,8 @@
 
 **Video review, notes and editing for teams that share their videos on a network drive.**
 
+🌐 **Website and downloads: [jonasunn.github.io/ReelNotes](https://jonasunn.github.io/ReelNotes/)**
+
 ReelNotes is a desktop app for Windows and macOS for small video teams (it was made for an office of
 10–15 people). Everyone opens the same shared folder, watches the videos frame by frame, draws on
 the picture and writes notes about what needs to change. Colleagues get a ping when a note is meant
