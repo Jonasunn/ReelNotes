@@ -116,14 +116,33 @@ fn tab_icon(t: LeftTab) -> &'static str {
     }
 }
 
-pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
-    let ctx = &ui.ctx().clone();
-    egui::SidePanel::left("cl_left")
+/// Hægri dálkurinn: verkfærin (Hljóð, Texti, Límmiðar …) efst og stillingar valins bútar
+/// (Upplýsingar, Mynd, Maski …) fyrir neðan. Áður voru verkfærin í sér dálki vinstra megin;
+/// nú fær spilarinn alla breiddina á milli. Dragðu skilin á milli til að breyta hlutföllunum.
+pub fn side_column(app: &mut App, ui: &mut egui::Ui) {
+    egui::SidePanel::right("cl_side")
         .resizable(true)
-        .default_width(360.0)
-        .min_width(290.0)
+        .default_width(380.0)
+        .min_width(300.0)
         .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
         .show_inside(ui, |ui| {
+            let h = ui.available_height();
+            egui::TopBottomPanel::top("cl_tools")
+                .resizable(true)
+                .default_height((h * 0.45).max(200.0))
+                .height_range(150.0..=(h - 160.0).max(160.0))
+                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
+                .show_inside(ui, |ui| tools_body(app, ui));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
+                .show_inside(ui, |ui| inspector_body(app, ui));
+        });
+}
+
+fn tools_body(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = &ui.ctx().clone();
+    {
+        {
             ui.expand_to_include_rect(ui.max_rect());
             let full = ui.max_rect();
             // category tabs
@@ -194,7 +213,8 @@ pub fn left_panel(app: &mut App, ui: &mut egui::Ui) {
                 LeftTab::Adjustment => adjust_tab(app, ui),
                 LeftTab::Web => web_tab(app, ui, ctx),
             });
-        });
+        }
+    }
 }
 
 fn fmt_dur(d: f64) -> String {
@@ -671,13 +691,9 @@ fn inspector_tabs(app: &mut App, ui: &mut egui::Ui, tabs: &[&str]) {
     ui.add_space(36.0);
 }
 
-pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
-    egui::SidePanel::right("cl_inspector")
-        .resizable(true)
-        .default_width(320.0)
-        .min_width(250.0)
-        .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(0)))
-        .show_inside(ui, |ui| {
+fn inspector_body(app: &mut App, ui: &mut egui::Ui) {
+    {
+        {
             let sel = app.selected.and_then(|s| app.project.clip(s).cloned());
             let kind = sel.as_ref().map(|c| {
                 let mk = c.media_id().and_then(|m| app.project.media(m)).map(|m| m.kind);
@@ -736,7 +752,8 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
                     body(ui, |ui| effect_panel(app, ui));
                 }
             }
-        });
+        }
+    }
 }
 
 fn body(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {

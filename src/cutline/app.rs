@@ -1817,8 +1817,8 @@ impl App {
         self.mask_edit = None;
         if !self.full_preview {
             crate::cutline::timeline::timeline_panel(self, ui);
-            crate::cutline::panels::left_panel(self, ui);
-            crate::cutline::panels::inspector(self, ui);
+            // verkfærin og stillingar bútar saman í einum dálki hægra megin (meira pláss fyrir myndina)
+            crate::cutline::panels::side_column(self, ui);
         }
         crate::cutline::player::player_panel(self, ui);
         crate::cutline::panels::export_window(self, ctx);

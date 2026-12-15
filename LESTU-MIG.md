@@ -104,7 +104,8 @@ Klippiflipinn er klippiforritið úr verkefninu „Video-Editor“ (viðmótið 
    tungumálinu). Fyrsti textinn (íslenskur ef hann er til) sést, hinir eru faldir; auka
    hljóðrásir eru þaggaðar. Kveiktu og slökktu með auganu / hátalaranum vinstra megin við lagið.
    Lögin fylgja myndbandinu ef það er fært. (Á stórum bíómyndum tekur smástund að lesa þetta.)
-2. Efst í klippiflipanum eru flokkarnir **Audio, Text, Stickers, Effects, Transition,
+2. Efst í dálkinum hægra megin (fyrir ofan stillingar bútarins, svo spilarinn fái meira pláss;
+   dragðu skilin á milli til að stækka annan hlutann) eru flokkarnir **Audio, Text, Stickers, Effects, Transition,
    Filters, Adjust**: smelltu á hlut eða dragðu hann á tímalínuna.
    Síðasti flokkurinn, **Vefmyndbönd**, sækir myndbönd af netinu: límdu slóð (YouTube, TikTok,
    Vimeo, Instagram, Facebook o.fl., ein eða fleiri), veldu gæði og smelltu á *Sækja*. Myndbandið
