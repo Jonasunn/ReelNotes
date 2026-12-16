@@ -871,6 +871,14 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 FileRow::Other(o) => (o.name.clone(), o.modified, crate::library::type_label(&o.path, false), o.size),
             });
         }
+        // röðin sem spilarinn flakkar eftir (⏮ / ⏭): sömu myndbönd og myndir og sjást hér
+        app.play_order = files
+            .iter()
+            .filter_map(|r| match r {
+                FileRow::Media(i) if crate::media::is_reviewable(&i.path) => Some(i.path.clone()),
+                _ => None,
+            })
+            .collect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if details {
                 // þétt tafla eins og í Explorer
@@ -1178,6 +1186,11 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
     if pinged && app.lib_select_scroll {
         resp.scroll_to_me(Some(egui::Align::Center));
         app.lib_select_scroll = false;
+    }
+    // spilarinn fór á þetta myndband (⏮ / ⏭): fletta að því
+    if app.lib_scroll_to.as_ref() == Some(&item.path) {
+        resp.scroll_to_me(None);
+        app.lib_scroll_to = None;
     }
     if let Some(cols) = det.filter(|_| ui.is_rect_visible(rect)) {
         let bg = if selected {

@@ -27,9 +27,11 @@ impl PlayerApp {
         let tools = Tools::find(&settings.ffmpeg_dir);
         let (preview, error) = match &tools {
             None => (None, Some(crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að spila myndbandið.", "ffmpeg wasn't found, so the video can't be played.").to_string())),
-            Some(t) => match Preview::open(t, path) {
+            Some(t) => match Preview::open(t, path.clone()) {
                 Ok(mut p) => {
                     p.standalone = true;
+                    // ⏮ / ⏭ flakka á milli myndbandanna í sömu möppu
+                    p.playlist = crate::preview::folder_playlist(&path);
                     p.load_tracks(t);
                     (Some(p), None)
                 }

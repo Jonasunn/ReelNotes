@@ -51,6 +51,31 @@ pub struct Preview {
     /// Sér spilari (opnaður úr Explorer/Finder → Opna með → ReelNotes): enginn
     /// „Setja á tímalínuna“-hnappur og Esc lokar ekki glugganum.
     pub standalone: bool,
+    /// Myndböndin í möppunni (í sömu röð og í safninu): ⏮ / ⏭ flakka á milli þeirra.
+    pub playlist: Vec<PathBuf>,
+    /// Smellt á ⏮ (-1) eða ⏭ (+1); afgreitt þegar ramminn hefur verið teiknaður.
+    pending_step: i32,
+    /// Villa við að opna næsta myndband (sýnd í stýringunum).
+    step_error: Option<String>,
+}
+
+/// Myndbönd og myndir í sömu möppu og `path`, raðað eftir nafni eins og í safninu.
+pub fn folder_playlist(path: &std::path::Path) -> Vec<PathBuf> {
+    let Some(dir) = path.parent() else { return Vec::new() };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    !name.starts_with('.') && p.is_file() && crate::media::is_reviewable(p)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let key = |p: &PathBuf| crate::library::natural_key(&p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    files.sort_by(|a, b| key(a).cmp(&key(b)));
+    files
 }
 
 pub enum PreviewAction {
@@ -96,7 +121,101 @@ impl Preview {
             pref_audio_lang: None,
             pref_sub_lang: None,
             standalone: false,
+            playlist: Vec::new(),
+            pending_step: 0,
+            step_error: None,
         })
+    }
+
+    /// Hvar þetta myndband er í möppunni (sæti, fjöldi).
+    fn place(&self) -> Option<(usize, usize)> {
+        if self.playlist.len() < 2 {
+            return None;
+        }
+        self.playlist.iter().position(|p| p == &self.path).map(|i| (i, self.playlist.len()))
+    }
+
+    /// Næsta (+1) eða fyrra (-1) myndband í möppunni, ef það er til.
+    fn neighbour(&self, step: i32) -> Option<PathBuf> {
+        let (i, n) = self.place()?;
+        let j = i as i64 + step as i64;
+        (0..n as i64).contains(&j).then(|| self.playlist[j as usize].clone())
+    }
+
+    /// Bíður smellur á ⏮ / ⏭ eftir afgreiðslu?
+    pub fn wants_step(&self) -> bool {
+        self.pending_step != 0
+    }
+
+    /// Opnar næsta / fyrra myndband í sama glugga: hljóðstyrkur, allur skjárinn og
+    /// tungumálaval haldast. Skilar slóð myndbandsins sem var opið áður og ramma þess.
+    pub fn take_step(&mut self, ctx: &egui::Context, tools: &Tools) -> Option<(PathBuf, i64)> {
+        let step = std::mem::take(&mut self.pending_step);
+        let next = self.neighbour(step)?;
+        match Preview::open(tools, next) {
+            Ok(mut p) => {
+                p.playlist = std::mem::take(&mut self.playlist);
+                p.standalone = self.standalone;
+                p.vol = self.vol;
+                p.muted = self.muted;
+                p.full = self.full;
+                p.was_fullscreen = self.was_fullscreen;
+                p.last_move = self.last_move;
+                p.pref_audio_lang = self.pref_audio_lang.clone();
+                p.pref_sub_lang = self.pref_sub_lang.clone();
+                p.load_tracks(tools);
+                let old = std::mem::replace(self, p);
+                if self.standalone {
+                    let name = self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} – ReelNotes")));
+                }
+                ctx.request_repaint();
+                Some((old.path.clone(), old.frame))
+            }
+            Err(e) => {
+                self.step_error = Some(e);
+                None
+            }
+        }
+    }
+
+    /// Alt+← / Alt+→ eða Page Up / Page Down: fyrra / næsta myndband í möppunni.
+    fn step_keys(&mut self, ctx: &egui::Context) {
+        if self.place().is_none() {
+            return;
+        }
+        let (back, fwd) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::PageUp) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)),
+                i.key_pressed(egui::Key::PageDown) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight)),
+            )
+        });
+        if back && self.neighbour(-1).is_some() {
+            self.pending_step = -1;
+        } else if fwd && self.neighbour(1).is_some() {
+            self.pending_step = 1;
+        }
+    }
+
+    /// ⏮ / ⏭ hnapparnir og „3 / 12“.
+    fn nav_buttons(&mut self, ui: &mut egui::Ui) {
+        let Some((i, n)) = self.place() else { return };
+        let back = ui
+            .add_enabled(i > 0, egui::Button::new("⏮"))
+            .on_hover_text(t("Fyrra myndband í möppunni (Alt + vinstri ör eða Page Up)", "Previous video in the folder (Alt + Left arrow or Page Up)"));
+        if back.clicked() {
+            self.pending_step = -1;
+        }
+        let fwd = ui
+            .add_enabled(i + 1 < n, egui::Button::new("⏭"))
+            .on_hover_text(t("Næsta myndband í möppunni (Alt + hægri ör eða Page Down)", "Next video in the folder (Alt + Right arrow or Page Down)"));
+        if fwd.clicked() {
+            self.pending_step = 1;
+        }
+        ui.label(egui::RichText::new(format!("{} / {n}", i + 1)).size(11.0).weak());
+        if let Some(e) = &self.step_error {
+            ui.label(egui::RichText::new("⚠").color(egui::Color32::LIGHT_RED)).on_hover_text(e.clone());
+        }
     }
 
     /// Stærð myndarinnar (breidd, hæð) í dílum.
@@ -256,6 +375,11 @@ impl Preview {
         if toggle_full {
             self.set_full(ctx, !self.full);
         }
+        self.step_keys(ctx);
+        if self.pending_step != 0 && self.take_step(ctx, tools).is_some() {
+            // valið í Explorer / Finder færist með á nýja myndbandið
+            crate::select_sync::select_in_file_manager(&self.path);
+        }
         !matches!(action, PreviewAction::Close)
     }
 
@@ -384,6 +508,7 @@ impl Preview {
                     self.set_full(vctx, !self.full);
                     toggle_full = false;
                 }
+                self.step_keys(vctx);
                 if !open || !matches!(action, PreviewAction::None) {
                     self.set_full(vctx, false);
                 }
@@ -580,6 +705,7 @@ impl Preview {
         let still = self.info.frames <= 1;
         if !still {
             ui.horizontal(|ui| {
+                self.nav_buttons(ui);
                 let icon = if self.playing { "⏸" } else { "▶" };
                 if ui.button(icon).on_hover_text(t("Spila / stöðva", "Play / pause")).clicked() {
                     let p = !self.playing;
@@ -605,6 +731,9 @@ impl Preview {
             });
         }
         ui.horizontal(|ui| {
+            if still {
+                self.nav_buttons(ui);
+            }
             // tungumál og texti (eins og í Rýna)
             if let Some(tr) = self.tracks.clone() {
                 let (pick_audio, pick_sub) = crate::tracks::track_pickers(ui, "preview", &tr, self.audio_track, self.sub);
@@ -643,7 +772,7 @@ impl Preview {
                 ui.separator();
             }
             if self.standalone {
-                ui.label(egui::RichText::new(t("Bil = spila · F = allur skjárinn", "Space = play · F = full screen")).size(11.0).weak());
+                ui.label(egui::RichText::new(t("Bil = spila · F = allur skjárinn · Alt + örvar = fyrra/næsta", "Space = play · F = full screen · Alt + arrows = previous/next")).size(11.0).weak());
                 return;
             }
             if ui.button(t("✂ Setja á tímalínuna", "✂ Add to timeline")).clicked() {
@@ -657,5 +786,23 @@ impl Preview {
 impl Drop for Preview {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn folder_playlist_lists_media_in_name_order() {
+        let dir = std::env::temp_dir().join(format!("reelnotes-playlist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["klippa10.mp4", "klippa2.mov", "minnisblad.txt", ".falin.mp4", "mynd.jpg"] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        let names: Vec<String> = super::folder_playlist(&dir.join("klippa2.mov"))
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(names, vec!["klippa2.mov", "klippa10.mp4", "mynd.jpg"]);
     }
 }

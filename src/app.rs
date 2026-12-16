@@ -224,6 +224,10 @@ pub struct RynirApp {
 
     /// Mappan sem er opin í safninu (eins og í Explorer/Finder).
     pub lib_dir: Option<PathBuf>,
+    /// Myndbönd og myndir í opnu möppunni, í sömu röð og safnið sýnir þau (fyrir ⏮ / ⏭ í spilaranum).
+    pub play_order: Vec<PathBuf>,
+    /// Fletta safninu að þessari skrá (einu sinni), t.d. þegar spilarinn fór á næsta myndband.
+    pub lib_scroll_to: Option<PathBuf>,
     pub lib_back: Vec<PathBuf>,
     pub lib_fwd: Vec<PathBuf>,
     /// Texti í slóðareitnum.
@@ -443,6 +447,8 @@ impl RynirApp {
             tree_tx,
             tree_rx,
             lib_dir: start_dir.clone(),
+            play_order: Vec::new(),
+            lib_scroll_to: None,
             lib_back: Vec::new(),
             lib_fwd: Vec::new(),
             address: start_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
@@ -1649,10 +1655,35 @@ impl RynirApp {
                 p.pref_audio_lang = self.pref_audio_lang.clone();
                 p.pref_sub_lang = self.pref_sub_lang.clone();
                 p.load_tracks(&tools);
+                // ⏮ / ⏭: myndböndin í möppunni sem er opin í safninu (í sömu röð og þar);
+                // annars (t.d. opnað úr Finder) myndböndin í möppu skrárinnar.
+                p.playlist = if self.play_order.iter().any(|q| q == path) {
+                    self.play_order.clone()
+                } else {
+                    crate::preview::folder_playlist(path)
+                };
                 self.preview = Some(p);
             }
             Err(e) => self.say(e),
         }
+    }
+
+    /// Spilarinn fór á næsta / fyrra myndband: valið í safninu færist með (og því er flett
+    /// í ljós). Í Rýna opnast það líka í Rýna, eins og þegar smellt er á það í safninu.
+    /// Sé myndbandið ekki í opnu möppunni (opnað úr Finder) færist valið í Finder í staðinn.
+    fn follow_preview(&mut self, path: &Path) {
+        if !self.play_order.iter().any(|p| p == path) {
+            crate::select_sync::select_in_file_manager(path);
+            return;
+        }
+        self.lib_multi.clear();
+        self.lib_anchor = Some(path.to_path_buf());
+        if self.main_tab == MainTab::Edit {
+            self.edit_pick = Some(path.to_path_buf());
+        } else if crate::media::is_reviewable(path) {
+            self.open_media(path);
+        }
+        self.lib_scroll_to = Some(path.to_path_buf());
     }
 
     /// Myndbandið í Rýna á allan skjáinn (eins og í forskoðunarglugganum): frá sama ramma.
@@ -1681,6 +1712,18 @@ impl RynirApp {
         let (Some(tools), Some(pv)) = (self.tools.clone(), self.preview.as_mut()) else { return };
         let vol = if self.settings.muted { 0.0 } else { self.settings.volume };
         let action = pv.show(ctx, &tools, vol);
+        // ⏮ / ⏭: næsta myndband í möppunni í sama glugga (muna hvar var hætt í því fyrra)
+        if pv.wants_step() && matches!(action, crate::preview::PreviewAction::None) {
+            if let Some((old, pos)) = pv.take_step(ctx, &tools) {
+                self.preview_pos.insert(old, pos);
+                if let Some(f) = self.preview_pos.get(&pv.path) {
+                    pv.start_at(*f);
+                }
+                let now = pv.path.clone();
+                self.follow_preview(&now);
+                return;
+            }
+        }
         // muna hvar spilunin var (ekki á öllum skjánum úr Rýna; Rýna man það sjálft)
         if !matches!(action, crate::preview::PreviewAction::None | crate::preview::PreviewAction::BackToReview(..)) {
             let (path, pos) = (pv.path.clone(), pv.position());

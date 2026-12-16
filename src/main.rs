@@ -16,6 +16,7 @@ mod i18n;
 mod lan;
 mod logo;
 mod player_app;
+mod select_sync;
 #[cfg(target_os = "macos")]
 mod mac_open;
 mod export;
