@@ -624,7 +624,7 @@ pub fn ui_dialog(app: &mut RynirApp, ctx: &egui::Context) {
                     let b = egui::Button::new(
                         RichText::new(t("Byrja að þjappa myndbandinu", "Start compressing the video")).color(Color32::WHITE),
                     )
-                    .fill(ACCENT)
+                    .fill(HIGHLIGHT)
                     .min_size(Vec2::new(0.0, 30.0));
                     if ui.add_enabled(ok, b).clicked() {
                         start = true;

@@ -165,11 +165,52 @@ pub fn settings_path() -> PathBuf {
     base.join("Rynir").join("settings.json")
 }
 
+/// Síðasta góða afrit stillinganna (við hlið settings.json).
+fn backup_path() -> PathBuf {
+    settings_path().with_file_name("settings.backup.json")
+}
+
+/// Les stillingar úr texta. Ef ein stilling er á sniði sem þessi útgáfa skilur ekki (t.d. eftir
+/// uppfærslu eða niðurfærslu) er aðeins sú stilling sett á sjálfgefið gildi, hinar haldast
+/// (flýtileiðir, nafn, sameiginleg mappa o.s.frv.).
+fn parse_lenient(text: &str) -> Option<Settings> {
+    let text = text.trim_start_matches('\u{feff}');
+    if let Ok(s) = serde_json::from_str::<Settings>(text) {
+        return Some(s);
+    }
+    let serde_json::Value::Object(saved) = serde_json::from_str::<serde_json::Value>(text).ok()? else {
+        return None;
+    };
+    let mut merged = serde_json::to_value(Settings::default()).ok()?;
+    for (key, value) in saved {
+        let mut trial = merged.clone();
+        if let Some(obj) = trial.as_object_mut() {
+            obj.insert(key, value);
+        }
+        if serde_json::from_value::<Settings>(trial.clone()).is_ok() {
+            merged = trial;
+        }
+    }
+    serde_json::from_value::<Settings>(merged).ok()
+}
+
 impl Settings {
     pub fn load() -> Settings {
-        std::fs::read_to_string(settings_path())
-            .ok()
-            .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
+        let main = settings_path();
+        let from_main = std::fs::read_to_string(&main).ok().map(|t| (parse_lenient(&t), t));
+        let loaded = match from_main {
+            Some((Some(s), _)) => Some(s),
+            Some((None, text)) => {
+                // Skráin var ólæsileg: geyma hana óbreytta svo ekkert glatist, nota svo afritið.
+                if !text.trim().is_empty() {
+                    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let _ = std::fs::write(main.with_file_name(format!("settings-olaesilegt-{stamp}.json")), &text);
+                }
+                std::fs::read_to_string(backup_path()).ok().and_then(|t| parse_lenient(&t))
+            }
+            None => std::fs::read_to_string(backup_path()).ok().and_then(|t| parse_lenient(&t)),
+        };
+        loaded
             .map(|mut s| {
                 // Eldri útgáfa: sá sem hafði valið möppu hefur þegar gefið upp nafn.
                 if !s.shared_folder.trim().is_empty() {
@@ -201,11 +242,46 @@ impl Settings {
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
+    /// Vistar örugglega: fyrst í bráðabirgðaskrá sem kemur svo í stað settings.json í einu skrefi,
+    /// svo að lokun í miðri vistun (t.d. þegar uppfærsla lokar ReelNotes) skemmir aldrei
+    /// stillingarnar. Fyrri útgáfan er geymd sem afrit (settings.backup.json).
     pub fn save_json(json: &str) {
+        if json.trim().is_empty() || serde_json::from_str::<Settings>(json).is_err() {
+            return;
+        }
         let p = settings_path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(p, json);
+        let tmp = p.with_file_name("settings.json.tmp");
+        if std::fs::write(&tmp, json).is_err() {
+            let _ = std::fs::write(&p, json);
+            return;
+        }
+        // geyma síðustu góðu útgáfuna sem afrit áður en henni er skipt út
+        if let Ok(old) = std::fs::read_to_string(&p) {
+            if serde_json::from_str::<Settings>(old.trim_start_matches('\u{feff}')).is_ok() {
+                let _ = std::fs::write(backup_path(), old);
+            }
+        }
+        if std::fs::rename(&tmp, &p).is_err() {
+            let _ = std::fs::write(&p, json);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favourites_survive_unknown_or_changed_settings() {
+        // ný stilling sem þessi útgáfa þekkir ekki + stilling á röngu sniði
+        let text = r#"{"pinned_folders":["S:/verk"],"user_name":"Anna","volume":"hátt","something_new":42}"#;
+        let s = parse_lenient(text).expect("parsed");
+        assert_eq!(s.pinned_folders, vec!["S:/verk".to_string()]);
+        assert_eq!(s.user_name, "Anna");
+        assert_eq!(s.volume, Settings::default().volume);
     }
 }

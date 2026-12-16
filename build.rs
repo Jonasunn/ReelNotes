@@ -16,6 +16,16 @@ fn main() {
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
+    // Lógóið sem tákn forritsins (Explorer, „Opna með“, verkstika) og nafn/útgáfa í eiginleikum.
+    println!("cargo:rerun-if-changed=packaging/rynir.ico");
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon("packaging/rynir.ico");
+    res.set("FileDescription", "ReelNotes");
+    res.set("ProductName", "ReelNotes");
+    res.set("CompanyName", "ReelNotes");
+    if let Err(e) = res.compile() {
+        println!("cargo:warning=Gat ekki sett táknið inn í forritið: {e}");
+    }
     // OUT_DIR = target\<snið>\build\<pakki>[-<hash>|\<hash>]\out  →  target\<snið>
     // (dýptin er misjöfn eftir útgáfum cargo, svo leitað er að möppunni „build“).
     let Some(profile_dir) = std::env::var_os("OUT_DIR").map(PathBuf::from).and_then(|p| {

@@ -48,6 +48,9 @@ pub struct Preview {
     /// Síðasta val á tungumáli (sama og í Rýna; skilað aftur til forritsins).
     pub pref_audio_lang: Option<String>,
     pub pref_sub_lang: Option<String>,
+    /// Sér spilari (opnaður úr Explorer/Finder → Opna með → ReelNotes): enginn
+    /// „Setja á tímalínuna“-hnappur og Esc lokar ekki glugganum.
+    pub standalone: bool,
 }
 
 pub enum PreviewAction {
@@ -92,7 +95,13 @@ impl Preview {
             sub_error: None,
             pref_audio_lang: None,
             pref_sub_lang: None,
+            standalone: false,
         })
+    }
+
+    /// Stærð myndarinnar (breidd, hæð) í dílum.
+    pub fn size(&self) -> (u32, u32) {
+        (self.info.width, self.info.height)
     }
 
     /// Myndbandið í Rýna á öllum skjánum, frá þessum ramma.
@@ -217,6 +226,78 @@ impl Preview {
         }
     }
 
+    /// Sér spilari: myndin og stýringarnar fylla aðalgluggann. Skilar `false` þegar á að loka.
+    pub fn show_standalone(&mut self, ctx: &egui::Context, tools: &Tools, volume: f32) -> bool {
+        self.standalone = true;
+        let volume = self.tick(ctx, tools, volume);
+        let aspect = self.info.width.max(1) as f32 / self.info.height.max(1) as f32;
+        let mut action = PreviewAction::None;
+        let mut toggle_full = false;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(crate::app::BG).inner_margin(egui::Margin::same(if self.full { 0 } else { 8 })))
+            .show(ctx, |ui| {
+                if self.full {
+                    let all = ui.max_rect();
+                    self.full_view(ui, ctx, all, tools, volume, aspect, &mut action, &mut toggle_full);
+                } else {
+                    let max_h = (ui.available_height() - 66.0).max(80.0);
+                    self.contents(ui, tools, volume, aspect, max_h, &mut action, &mut toggle_full);
+                }
+            });
+        // Bil = spila / stöðva, F = allur skjárinn, Esc = út úr öllum skjánum
+        let still = self.info.frames <= 1;
+        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && !still {
+            let p = !self.playing;
+            self.set_playing(p, tools, volume);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::F)) || (self.full && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+            toggle_full = true;
+        }
+        if toggle_full {
+            self.set_full(ctx, !self.full);
+        }
+        !matches!(action, PreviewAction::Close)
+    }
+
+    /// Klukkan, hljóðið og næsti rammi. Skilar hljóðstyrknum sem á að nota.
+    fn tick(&mut self, ctx: &egui::Context, tools: &Tools, volume: f32) -> f32 {
+        if self.want_full {
+            self.want_full = false;
+            self.set_full(ctx, true);
+        }
+        let vol = *self.vol.get_or_insert(volume);
+        let volume = if self.muted { 0.0 } else { vol };
+        self.poll_tracks(ctx, tools, volume);
+        if !self.first_frame_done && self.playing {
+            self.first_frame_done = true;
+            self.start_audio(tools, volume);
+        }
+        if self.playing {
+            let f = self.clock_frame + (self.clock_start.elapsed().as_secs_f64() * self.info.fps) as i64;
+            if f >= self.last() {
+                self.frame = self.last();
+                self.stop();
+            } else {
+                self.frame = f;
+            }
+            ctx.request_repaint();
+        }
+        self.decoder.request(self.frame, self.playing, true);
+        if self.shown != self.frame {
+            if let Some(img) = self.decoder.get(self.frame) {
+                let ci = egui::ColorImage::from_rgba_unmultiplied([img.w as usize, img.h as usize], &img.rgba);
+                match &mut self.texture {
+                    Some(t) => t.set(ci, egui::TextureOptions::LINEAR),
+                    None => self.texture = Some(ctx.load_texture("lib_preview", ci, egui::TextureOptions::LINEAR)),
+                }
+                self.shown = self.frame;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(15));
+            }
+        }
+        volume
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, tools: &Tools, volume: f32) -> PreviewAction {
         if self.want_full {
             self.want_full = false;
@@ -278,7 +359,7 @@ impl Preview {
                     ONCE.call_once(|| eprintln!("preview window: own={} {:?}", class == egui::ViewportClass::Immediate, vctx.input(|i| i.viewport().outer_rect)));
                 }
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(egui::Color32::from_rgb(0x1E, 0x20, 0x24)).inner_margin(egui::Margin::same(if self.full { 0 } else { 8 })))
+                    .frame(egui::Frame::new().fill(crate::app::BG).inner_margin(egui::Margin::same(if self.full { 0 } else { 8 })))
                     .show(vctx, |ui| {
                         if self.full {
                             let all = ui.max_rect();
@@ -560,6 +641,10 @@ impl Preview {
                     }
                 }
                 ui.separator();
+            }
+            if self.standalone {
+                ui.label(egui::RichText::new(t("Bil = spila · F = allur skjárinn", "Space = play · F = full screen")).size(11.0).weak());
+                return;
             }
             if ui.button(t("✂ Setja á tímalínuna", "✂ Add to timeline")).clicked() {
                 *action = PreviewAction::AddToTimeline(self.path.clone());

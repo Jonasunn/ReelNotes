@@ -1903,7 +1903,7 @@ fn ui_props(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 fn ui_controls(app: &mut RynirApp, ui: &mut egui::Ui) {
     let has = !app.edit.p.clips.is_empty();
     let play_label = if app.edit.playing { "⏸" } else { "▶" };
-    let play = egui::Button::new(egui::RichText::new(play_label).size(16.0).color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(44.0, 28.0));
+    let play = egui::Button::new(egui::RichText::new(play_label).size(16.0).color(Color32::WHITE)).fill(HIGHLIGHT).min_size(Vec2::new(44.0, 28.0));
     if ui.add_enabled(has, play).on_hover_text(t("Spila / stöðva (bil)", "Play / pause (Space)")).clicked() {
         app.edit.toggle_play();
     }

@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.5.13"
+version = "0.5.14"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
 rodio = { version = "0.19", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp", "tiff", "ico"] }
 # Litasnið mynda umbreytt í sRGB þegar lýsigögn eru fjarlægð (fylgir þegar með image).
 moxcms = "0.8"
 ab_glyph = "0.2"
@@ -55,3 +55,7 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[build-dependencies]
+# Tákn (lógó) og útgáfuupplýsingar inn í ReelNotes.exe (sést í Explorer og „Opna með“).
+winresource = "0.1"

@@ -139,10 +139,10 @@ pub fn write_html(job: ExportJob, out: &Path) -> Result<usize, String> {
 body{font-family:Segoe UI,Arial,sans-serif;background:#f4f5f7;color:#1d2026;margin:0;padding:32px}
 h1{margin:0 0 4px;font-size:26px}.meta{color:#667;margin-bottom:24px}
 .card{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:18px;margin-bottom:18px;page-break-inside:avoid}
-.tc{display:inline-block;background:#3DA7EB;color:#fff;border-radius:6px;padding:2px 8px;font-family:Consolas,monospace;font-weight:600}
+.tc{display:inline-block;background:#188A4E;color:#fff;border-radius:6px;padding:2px 8px;font-family:Consolas,monospace;font-weight:600}
 .frame{position:relative;display:inline-block;margin-top:12px;max-width:100%}.frame img{display:block;max-width:100%;border-radius:6px}
 .ov{position:absolute;left:0;top:0;width:100%;height:100%}
-.note{border-left:4px solid #3DA7EB;padding:6px 10px;margin:10px 0;background:#f7fbfe}
+.note{border-left:4px solid #188A4E;padding:6px 10px;margin:10px 0;background:#f4faf6}
 .note.done{border-color:#4caf50;background:#f4fbf4;color:#556}.who{font-size:12px;color:#778}
 .reply{margin-left:22px;border-left:3px solid #c9d3dc;padding:4px 10px;margin-top:6px;font-size:14px}
 .badge{font-size:12px;border-radius:10px;padding:1px 8px;margin-left:6px}.b-open{background:#ffe7e5;color:#b3261e}.b-done{background:#e3f4e4;color:#1e7a26}

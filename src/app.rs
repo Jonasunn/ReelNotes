@@ -37,14 +37,26 @@ use std::time::{Duration, Instant};
 
 pub use crate::library::LibItem;
 
-pub const ACCENT: Color32 = Color32::from_rgb(0x3D, 0xA7, 0xEB);
+// Litir: hlutlaus dökkgrá litapalletta (#121316 bakgrunnur, #1B1C1F spjöld, #242527 skil,
+// #343436 rammar). Áherslur (valið, hnappar) eru ljósari grár; grænt er bara í lógóinu og
+// fyrir samþykkt (DONE).
+/// Áherslulitur fyrir línur, merki og texta: ljósgrár svo hann sjáist á dökkum bakgrunni.
+pub const ACCENT: Color32 = Color32::from_rgb(0xA6, 0xA9, 0xB0);
+/// Valið / virkt (valdar línur, virkir hnappar, val í texta): dekkra en bakgrunnurinn, svo
+/// það skeri sig frá spjöldunum án þess að lýsa upp.
+pub const HIGHLIGHT: Color32 = Color32::from_rgb(0x08, 0x09, 0x0B);
+/// Græni liturinn í lógóinu sjálfu.
+#[allow(dead_code)]
+pub const LOGO_GREEN: Color32 = Color32::from_rgb(0x00, 0x30, 0x18);
 pub const DONE: Color32 = Color32::from_rgb(0x4C, 0xAF, 0x50);
 pub const OPEN_RED: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x73);
-pub const BG: Color32 = Color32::from_rgb(0x1E, 0x20, 0x24);
-pub const PANEL: Color32 = Color32::from_rgb(0x26, 0x29, 0x2E);
-pub const PANEL_2: Color32 = Color32::from_rgb(0x2E, 0x32, 0x38);
-pub const VIEWER_BG: Color32 = Color32::from_rgb(0x11, 0x12, 0x14);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9A, 0xA1, 0xAB);
+pub const BG: Color32 = Color32::from_rgb(0x12, 0x13, 0x16);
+pub const PANEL: Color32 = Color32::from_rgb(0x1B, 0x1C, 0x1F);
+pub const PANEL_2: Color32 = Color32::from_rgb(0x24, 0x25, 0x27);
+/// Rammar og hreyfður hnappur.
+pub const BORDER: Color32 = Color32::from_rgb(0x34, 0x34, 0x36);
+pub const VIEWER_BG: Color32 = Color32::from_rgb(0x0B, 0x0C, 0x0E);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0x9A, 0x9B, 0xA0);
 
 pub const PRESET_COLOURS: [[u8; 4]; 8] = [
     [255, 122, 115, 255],
@@ -3103,6 +3115,9 @@ impl eframe::App for RynirApp {
                 if is_edit_project(&p) {
                     self.main_tab = MainTab::Edit;
                     self.editor_mut().open_project_at(Some(p));
+                } else if p.is_file() {
+                    // eins og á Windows: spilarinn (forskoðunarglugginn) opnast með skránni
+                    self.open_preview(&p);
                 } else {
                     let s = p.display().to_string();
                     self.go_to_input(ctx, &s);

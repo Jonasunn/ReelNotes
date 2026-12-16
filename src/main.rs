@@ -14,6 +14,8 @@ mod edit_fx;
 mod hw;
 mod i18n;
 mod lan;
+mod logo;
+mod player_app;
 #[cfg(target_os = "macos")]
 mod mac_open;
 mod export;
@@ -67,6 +69,8 @@ pub struct Args {
     pub compress_puls: Option<PathBuf>,
     /// `--clean-metadata <mynd>`: „Fjarlægja lýsigögn“ úr hægrismellsvalmynd Explorer (án glugga).
     pub clean_metadata: Option<PathBuf>,
+    /// `--preview <skrá>`: aðeins spilarinn (Explorer/Finder → Opna með → ReelNotes).
+    pub preview: Option<PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -90,6 +94,7 @@ fn parse_args() -> Args {
         at: None,
         compress_puls: None,
         clean_metadata: None,
+        preview: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -122,6 +127,7 @@ fn parse_args() -> Args {
             "--at" => args.at = it.next().and_then(|s| s.parse().ok()),
             "--compress-puls" => args.compress_puls = it.next().map(PathBuf::from),
             "--clean-metadata" => args.clean_metadata = it.next().map(PathBuf::from),
+            "--preview" => args.preview = it.next().map(PathBuf::from),
             other if !other.starts_with('-') => args.open = Some(PathBuf::from(other)),
             _ => {}
         }
@@ -204,7 +210,17 @@ fn install_crash_log() {
 
 fn main() -> eframe::Result<()> {
     install_crash_log();
-    let args = parse_args();
+    let mut args = parse_args();
+    // Explorer/Finder → Opna með → ReelNotes: bara spilarinn (forskoðunarglugginn) opnast.
+    // Klippiverkefni (.rnedit / .meditz) opnast þó í ReelNotes sjálfu.
+    if let Some(p) = args.preview.take() {
+        let p = std::path::absolute(&p).unwrap_or(p);
+        if app::is_edit_project(&p) {
+            args.open = Some(p);
+        } else {
+            return player_app::run(p, args.screenshot.clone());
+        }
+    }
     // Hægrismellt á mynd í Explorer → „Fjarlægja lýsigögn“: hreint afrit í „Hreinsað“ og
     // Explorer sýnir það; enginn ReelNotes-gluggi opnast.
     if let Some(p) = args.clean_metadata.clone() {
@@ -298,7 +314,8 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
             .with_title(if args.lang.unwrap_or(settings::Settings::load().language) == i18n::Lang::En { "ReelNotes – video review" } else { "ReelNotes – myndbandarýni" })
             .with_inner_size([1440.0, 880.0])
-            .with_min_inner_size([900.0, 560.0]);
+            .with_min_inner_size([900.0, 560.0])
+            .with_icon(logo::icon_data());
     if screenshot_mode {
         viewport = viewport.with_active(false);
         #[cfg(target_os = "windows")]

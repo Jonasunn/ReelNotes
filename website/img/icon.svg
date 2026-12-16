@@ -1,11 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3da7eb"/>
-      <stop offset="1" stop-color="#1f6fb0"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g)"/>
-  <path d="M25 19 L47 32 L25 45 Z" fill="#fff"/>
-  <circle cx="47" cy="47" r="8" fill="#ff7a73" stroke="#0b0b0c" stroke-width="3"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 499.85 382.66">
+  <rect fill="#003018" width="499.85" height="382.66" rx="56.55" ry="56.55"/>
+  <polygon fill="#fff" points="355.06 172.21 144.79 50.81 144.79 293.61 355.06 172.21"/>
+  <path fill="#fff" d="M248.17,225.27h59.2v80.36c0,16.34-13.26,29.6-29.6,29.6h0c-16.34,0-29.6-13.26-29.6-29.6v-80.36h0Z" transform="translate(-102.8 176.04) rotate(-29.94)"/>
 </svg>

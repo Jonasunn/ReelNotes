@@ -1,13 +1,13 @@
 /* ReelNotes – vefsíða. Dökk, einföld og stór letur; litir úr forritinu. */
 :root {
-  --bg: #0b0b0c;
-  --bg2: #141518;
-  --card: #17181c;
-  --line: #26282e;
+  --bg: #121316;
+  --bg2: #17181b;
+  --card: #1b1c1f;
+  --line: #2a2b2e;
   --text: #f2f1ee;
   --dim: #a3a6ad;
   --faint: #6e727a;
-  --accent: #3da7eb;
+  --accent: #3cc17c;
   --accent2: #ff7a73;
   --green: #5cc97b;
   --radius: 14px;
@@ -68,7 +68,7 @@ html[data-lang="is"] [lang="en"] { display: none !important; }
 .btn-primary:hover { background: #fff; }
 .btn-ghost { border-color: var(--line); color: var(--text); }
 .btn-ghost:hover { border-color: var(--dim); }
-.btn-small { padding: 8px 16px; font-size: 14px; background: var(--accent); color: #fff; }
+.btn-small { padding: 8px 16px; font-size: 14px; background: #188a4e; color: #fff; }
 .btn small { font-weight: 500; opacity: 0.6; font-size: 13px; }
 
 /* ---------- köflar ---------- */
@@ -90,7 +90,7 @@ h3 { font-size: 19px; margin: 0 0 8px; letter-spacing: -0.01em; }
 .glow {
   position: absolute; inset: -80px -10% auto; height: 620px; z-index: -1; pointer-events: none;
   background:
-    radial-gradient(40% 50% at 20% 30%, rgba(61, 167, 235, 0.22), transparent 70%),
+    radial-gradient(40% 50% at 20% 30%, rgba(24, 138, 78, 0.30), transparent 70%),
     radial-gradient(35% 45% at 80% 20%, rgba(255, 122, 115, 0.16), transparent 70%);
   filter: blur(10px);
 }
@@ -146,7 +146,7 @@ h3 { font-size: 19px; margin: 0 0 8px; letter-spacing: -0.01em; }
   display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
 }
 .platform h3 { font-size: 30px; letter-spacing: -0.03em; margin: 0; }
-.platform.recommended { border-color: rgba(61, 167, 235, 0.6); box-shadow: 0 0 0 1px rgba(61, 167, 235, 0.25), 0 30px 80px -40px rgba(61, 167, 235, 0.5); }
+.platform.recommended { border-color: rgba(60, 193, 124, 0.6); box-shadow: 0 0 0 1px rgba(60, 193, 124, 0.25), 0 30px 80px -40px rgba(24, 138, 78, 0.6); }
 .platform.recommended .n::after { content: " · " attr(data-yours); color: var(--accent); }
 .platform .alt { font-size: 14px; color: var(--dim); }
 .platform .note { font-size: 13.5px; color: var(--faint); margin: 8px 0 0; }

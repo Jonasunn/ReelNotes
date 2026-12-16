@@ -242,7 +242,7 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                 let mut remove = None;
                 for (i, u) in note_to.iter().enumerate() {
                     let b = egui::Button::new(RichText::new(format!("{u}  ✖")).small().color(Color32::WHITE))
-                        .fill(ACCENT.linear_multiply(0.8))
+                        .fill(HIGHLIGHT)
                         .corner_radius(CornerRadius::same(9));
                     if ui.add(b).on_hover_text(t("Fjarlægja", "Remove")).clicked() {
                         remove = Some(i);
@@ -297,7 +297,7 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                         ui.label(RichText::new(t("Pinga:", "Ping:")).small().color(TEXT_DIM));
                         for h in hits {
                             let dot = if online.iter().any(|o| same_user(o, &h)) { "• " } else { "" };
-                            let b = egui::Button::new(RichText::new(format!("{dot}@{h}")).color(Color32::WHITE)).fill(ACCENT.linear_multiply(0.8));
+                            let b = egui::Button::new(RichText::new(format!("{dot}@{h}")).color(Color32::WHITE)).fill(HIGHLIGHT);
                             if ui.add(b).clicked() {
                                 if let Some(at) = draft.rfind('@') {
                                     draft.truncate(at);
@@ -327,7 +327,7 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                 } else {
                     tf!("Senda til {}", "Send to {}", note_to.join(", "))
                 };
-                let btn = egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(ACCENT);
+                let btn = egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(HIGHLIGHT);
                 if ui.add_enabled(!draft.trim().is_empty(), btn).clicked() {
                     submit = true;
                 }
@@ -359,7 +359,7 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
             } else if here {
                 ACCENT
             } else if to_me {
-                ACCENT.linear_multiply(0.6)
+                HIGHLIGHT
             } else {
                 Color32::from_gray(70)
             };
@@ -375,7 +375,7 @@ pub fn ui_notes(app: &mut RynirApp, ui: &mut egui::Ui) {
                             Some(f) => {
                                 let tc = fmt_frame(f, &p.info, mode);
                                 let b = egui::Button::new(RichText::new(format!("▶ {tc}")).monospace().color(Color32::WHITE))
-                                    .fill(ACCENT.linear_multiply(0.8))
+                                    .fill(HIGHLIGHT)
                                     .small();
                                 if ui.add(b).on_hover_text(t("Fara á rammann", "Go to the frame")).clicked() {
                                     actions.push(NoteAction::Jump(f));

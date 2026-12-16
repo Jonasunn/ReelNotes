@@ -52,7 +52,9 @@ pub const PROG_ID: &str = "ReelNotes.Media";
 /// „Opna með → ReelNotes“: ReelNotes skráð sem forrit sem getur opnað myndbönd og myndir.
 /// Breytir ekki sjálfgefnu forriti skránna; bætir ReelNotes bara við listann.
 fn register_open_with(exe_s: &str) -> Result<(), String> {
-    let cmd = format!("\"{exe_s}\" --open \"%1\"");
+    // „Opna með → ReelNotes“ opnar spilarann (forskoðunargluggann) einan; verkefni opnast í ReelNotes
+    let cmd = format!("\"{exe_s}\" --preview \"%1\"");
+    let open_cmd = format!("\"{exe_s}\" --open \"%1\"");
     let icon = format!("\"{exe_s}\",0");
     let mut changed = false;
     // ProgID: hvernig ReelNotes opnar skrána
@@ -75,7 +77,7 @@ fn register_open_with(exe_s: &str) -> Result<(), String> {
     let proj = "Software\\Classes\\ReelNotes.Project";
     changed |= set_changed(proj, None, "ReelNotes project")?;
     changed |= set_changed(&format!("{proj}\\DefaultIcon"), None, &icon)?;
-    changed |= set_changed(&format!("{proj}\\shell\\open\\command"), None, &cmd)?;
+    changed |= set_changed(&format!("{proj}\\shell\\open\\command"), None, &open_cmd)?;
     for ext in [".rnedit", ".meditz"] {
         changed |= set_changed(&format!("Software\\Classes\\{ext}"), None, "ReelNotes.Project")?;
         changed |= set_changed(&format!("{app}\\SupportedTypes"), Some(ext), "")?;

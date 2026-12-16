@@ -19,15 +19,19 @@ pub fn style(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;
     v.window_fill = PANEL;
-    v.extreme_bg_color = Color32::from_rgb(0x17, 0x19, 0x1C);
+    v.extreme_bg_color = Color32::from_rgb(0x0F, 0x10, 0x12);
     v.faint_bg_color = PANEL_2;
-    v.selection.bg_fill = ACCENT.linear_multiply(0.6);
+    v.selection.bg_fill = HIGHLIGHT;
     v.selection.stroke = Line::new(1.0_f32, Color32::WHITE);
-    v.hyperlink_color = ACCENT;
+    v.hyperlink_color = Color32::from_rgb(0xC4, 0xC7, 0xCE);
+    v.window_stroke = Line::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.bg_stroke = Line::new(1.0_f32, Color32::from_rgb(0x24, 0x25, 0x27));
     v.widgets.inactive.weak_bg_fill = PANEL_2;
     v.widgets.inactive.bg_fill = PANEL_2;
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x3A, 0x3F, 0x47);
-    v.widgets.active.weak_bg_fill = ACCENT.linear_multiply(0.7);
+    v.widgets.hovered.weak_bg_fill = BORDER;
+    v.widgets.hovered.bg_fill = BORDER;
+    v.widgets.active.weak_bg_fill = HIGHLIGHT;
+    v.widgets.active.bg_fill = HIGHLIGHT;
     v.window_corner_radius = CornerRadius::same(10);
     ctx.set_visuals(v);
     // tvísmellur eins og í Windows: seinni smellurinn má koma allt að hálfri sekúndu síðar
@@ -149,7 +153,7 @@ fn ui_new_folder(app: &mut RynirApp, ctx: &egui::Context) {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new(t("Búa til", "Create")).color(Color32::WHITE)).fill(ACCENT)).clicked() {
+            if ui.add(egui::Button::new(RichText::new(t("Búa til", "Create")).color(Color32::WHITE)).fill(HIGHLIGHT)).clicked() {
                 create = true;
             }
             if ui.button(t("Hætta við", "Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -308,7 +312,7 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
                     }
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        let b = egui::Button::new(RichText::new(t("Sækja og setja upp", "Download and install")).color(Color32::WHITE)).fill(ACCENT);
+                        let b = egui::Button::new(RichText::new(t("Sækja og setja upp", "Download and install")).color(Color32::WHITE)).fill(HIGHLIGHT);
                         if ui.add(b).clicked() {
                             action = Some(0);
                         }
@@ -331,7 +335,7 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
                         .color(TEXT_DIM),
                     );
                     ui.add_space(6.0);
-                    let b = egui::Button::new(RichText::new(t("Setja upp og endurræsa", "Install and restart")).color(Color32::WHITE)).fill(ACCENT);
+                    let b = egui::Button::new(RichText::new(t("Setja upp og endurræsa", "Install and restart")).color(Color32::WHITE)).fill(HIGHLIGHT);
                     if ui.add(b).clicked() {
                         action = Some(1);
                     }
@@ -499,8 +503,7 @@ fn ui_status(app: &mut RynirApp, ui: &mut egui::Ui) {
 
 fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     egui::menu::bar(ui, |ui| {
-        ui.label(RichText::new("▶ ReelNotes").strong().color(ACCENT));
-        ui.add_space(8.0);
+        // (lógóið og nafnið eru í titilstiku gluggans, svo valmyndirnar byrja lengst til vinstri)
         ui.menu_button(t("Skrá", "File"), |ui| {
             if ui.button(t("Opna myndband…   Ctrl+O", "Open video…   Ctrl+O")).clicked() {
                 ui.close_menu();
@@ -669,7 +672,7 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             let (label, col) = if unread > 0 { (format!("🔔 {unread}"), Color32::WHITE) } else { ("🔔".to_string(), TEXT_DIM) };
             let mut b = egui::Button::new(RichText::new(label).color(col));
             if unread > 0 {
-                b = b.fill(ACCENT);
+                b = b.fill(HIGHLIGHT);
             }
             let r = ui.add(b).on_hover_text(t("Ping til þín", "Pings for you"));
             if r.clicked() {
@@ -779,7 +782,7 @@ fn ui_pings(app: &mut RynirApp, ctx: &egui::Context, anchor: Rect) {
                                 ui.add_space(2.0);
                                 ui.horizontal(|ui| {
                                     let ok = found.is_some();
-                                    let b = egui::Button::new(RichText::new(t("▶ Opna myndband", "▶ Open video")).color(Color32::WHITE)).fill(ACCENT);
+                                    let b = egui::Button::new(RichText::new(t("▶ Opna myndband", "▶ Open video")).color(Color32::WHITE)).fill(HIGHLIGHT);
                                     if ui.add_enabled(ok, b).on_hover_text(t("Opnar myndbandið á réttum ramma", "Opens the video at the right frame")).clicked() {
                                         open = Some((p.clone(), false));
                                     }
@@ -1265,7 +1268,7 @@ fn ui_transport(app: &mut RynirApp, ui: &mut egui::Ui) {
             act_step = -1;
         }
         let pb = egui::Button::new(RichText::new(if playing { "⏸" } else { "▶" }).size(18.0).color(Color32::WHITE))
-            .fill(ACCENT)
+            .fill(HIGHLIGHT)
             .min_size(Vec2::new(44.0, 28.0));
         if ui.add(pb).on_hover_text(t("Spila / stöðva  Bil", "Play / pause  Space")).clicked() {
             act_play = true;
@@ -1408,7 +1411,7 @@ fn ui_welcome(app: &mut RynirApp, ui: &mut egui::Ui, _ctx: &egui::Context) {
                 let ok = !app.settings.user_name.trim().is_empty();
                 let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let b = egui::Button::new(RichText::new(t("Byrja", "Start")).size(16.0).color(Color32::WHITE))
-                    .fill(ACCENT)
+                    .fill(HIGHLIGHT)
                     .min_size(Vec2::new(160.0, 34.0));
                 if (ui.add_enabled(ok, b).clicked() || enter) && ok {
                     app.settings.user_name = app.settings.user_name.trim().to_string();
@@ -1592,7 +1595,7 @@ fn tool_button(ui: &mut egui::Ui, selected: bool, tool: Option<Tool>, tip: &str)
     let bg = if selected {
         ACCENT
     } else if resp.hovered() {
-        Color32::from_rgb(0x3A, 0x3F, 0x47)
+        BORDER
     } else {
         PANEL_2
     };

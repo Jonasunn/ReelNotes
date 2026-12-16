@@ -172,7 +172,7 @@ pub fn draw(p: &Painter, r: Rect, name: &str, col: Color32) {
             p.add(Shape::line(mer.clone(), st));
             p.add(Shape::line(mer.iter().map(|q| pos2(2.0 * g.x - q.x, q.y)).collect(), st));
             let a = c + vec2(s * 0.6, s * 0.25);
-            p.circle_filled(a + vec2(0.0, s * 0.15), s * 0.48, Color32::from_rgb(0x1E, 0x20, 0x24));
+            p.circle_filled(a + vec2(0.0, s * 0.15), s * 0.48, Color32::from_rgb(0x12, 0x13, 0x16));
             p.line_segment([a + vec2(0.0, -s * 0.2), a + vec2(0.0, s * 0.2)], Stroke::new(1.8, col));
             arrow_head(p, a + vec2(0.0, s * 0.5), vec2(0.0, 1.0), s * 0.32, col);
         }

@@ -37,7 +37,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool, tip: &str) -> bool 
     let hovered = enabled && resp.hovered();
     let p = ui.painter();
     if hovered {
-        p.rect_filled(r, CornerRadius::same(4), Color32::from_rgb(0x3A, 0x3F, 0x47));
+        p.rect_filled(r, CornerRadius::same(4), Color32::from_rgb(0x34, 0x34, 0x36));
     }
     let c = if !enabled {
         Color32::from_gray(80)
@@ -323,7 +323,7 @@ enum FileKind {
 fn draw_file_icon(p: &egui::Painter, r: Rect, kind: FileKind) {
     match kind {
         FileKind::Video => {
-            p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(0x4A, 0x7F, 0xC1));
+            p.rect_filled(r, CornerRadius::same(2), Color32::from_rgb(0x5F, 0x62, 0x68));
             let tri = vec![
                 Pos2::new(r.center().x - 2.5, r.center().y - 3.5),
                 Pos2::new(r.center().x + 3.5, r.center().y),
@@ -666,7 +666,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 let here = pf == cur_str;
                 let label = format!("★ {}", crumb_label(&path));
                 let b = egui::Button::new(RichText::new(label).small().color(if here { Color32::WHITE } else { READY }))
-                    .fill(if here { ACCENT.linear_multiply(0.5) } else { PANEL_2 })
+                    .fill(if here { HIGHLIGHT } else { PANEL_2 })
                     .corner_radius(CornerRadius::same(9));
                 let r = ui.add(b).on_hover_text(&pf);
                 if r.clicked() {
@@ -996,7 +996,7 @@ fn drop_target(ui: &egui::Ui, resp: &egui::Response, rect: Rect, dir: &Path, act
         return;
     }
     ui.painter().rect_stroke(rect.shrink(1.0), CornerRadius::same(6), Line::new(2.0_f32, ACCENT), egui::StrokeKind::Inside);
-    ui.painter().rect_filled(rect, CornerRadius::same(6), ACCENT.linear_multiply(0.18));
+    ui.painter().rect_filled(rect, CornerRadius::same(6), HIGHLIGHT);
     if let Some(p) = resp.dnd_release_payload::<crate::edit::LibDrag>() {
         acts.push(LibAction::MoveInto(p.0.clone(), dir.to_path_buf()));
     }
@@ -1033,7 +1033,7 @@ fn folder_row(app: &mut RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderE
     }
     let picked = app.lib_file_pick.as_ref() == Some(&f.path) || app.lib_multi.contains(&f.path);
     if let Some((cols, time)) = det.filter(|_| ui.is_rect_visible(rect)) {
-        let bg = if picked { ACCENT.linear_multiply(0.35) } else if resp.hovered() { PANEL_2 } else { Color32::TRANSPARENT };
+        let bg = if picked { HIGHLIGHT } else if resp.hovered() { PANEL_2 } else { Color32::TRANSPARENT };
         let path = f.path.clone();
         let icon = move |p: &egui::Painter, r: Rect| {
             if !draw_place(p, r, &path) {
@@ -1045,7 +1045,7 @@ fn folder_row(app: &mut RynirApp, ui: &mut egui::Ui, f: &crate::library::FolderE
     } else if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if picked {
-            painter.rect_filled(rect, CornerRadius::same(6), ACCENT.linear_multiply(0.35));
+            painter.rect_filled(rect, CornerRadius::same(6), HIGHLIGHT);
         } else if resp.hovered() {
             painter.rect_filled(rect, CornerRadius::same(6), PANEL_2);
         }
@@ -1181,7 +1181,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
     }
     if let Some(cols) = det.filter(|_| ui.is_rect_visible(rect)) {
         let bg = if selected {
-            ACCENT.linear_multiply(0.35)
+            HIGHLIGHT
         } else if resp.hovered() {
             PANEL_2
         } else {
@@ -1205,7 +1205,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         }
         let painter = ui.painter();
         let bg = if selected {
-            ACCENT.linear_multiply(0.35)
+            HIGHLIGHT
         } else if resp.hovered() {
             PANEL_2
         } else {
@@ -1331,11 +1331,11 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         let queued = app.compress.is_queued(&item.path);
         let p = ui.painter();
         let fill = if bresp.hovered() {
-            Color32::from_rgb(0x4A, 0x50, 0x5A)
+            Color32::from_rgb(0x44, 0x45, 0x48)
         } else if running || queued {
-            ACCENT.linear_multiply(0.35)
+            HIGHLIGHT
         } else {
-            Color32::from_rgb(0x3A, 0x3F, 0x47)
+            Color32::from_rgb(0x34, 0x34, 0x36)
         };
         p.rect_filled(b, CornerRadius::same(5), fill);
         let col = if queued { Color32::from_gray(150) } else { Color32::from_gray(230) };
@@ -1514,7 +1514,7 @@ fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFil
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
     if ui.is_rect_visible(rect) {
         let bg = if selected {
-            ACCENT.linear_multiply(0.35)
+            HIGHLIGHT
         } else if resp.hovered() {
             PANEL_2
         } else {
@@ -1730,7 +1730,7 @@ fn tree_ui(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context, acts: &mu
                         if ui.is_rect_visible(rect) {
                             let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                             if here {
-                                painter.rect_filled(rect, CornerRadius::same(4), ACCENT.linear_multiply(0.35));
+                                painter.rect_filled(rect, CornerRadius::same(4), HIGHLIGHT);
                             } else if resp.hovered() {
                                 painter.rect_filled(rect, CornerRadius::same(4), PANEL_2);
                             }
