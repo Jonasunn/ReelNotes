@@ -1,0 +1,3 @@
+# ReelNotes and its tab plugins must be built with the same compiler (see plugin-api).
+[toolchain]
+channel = "1.100.1"

@@ -3435,6 +3435,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "reelnotes-plugin-api"
+version = "2.0.0"
+dependencies = [
+ "ab_glyph",
+ "ab_glyph_rasterizer",
+ "accesskit",
+ "ahash",
+ "bitflags 2.13.2",
+ "bytemuck",
+ "ecolor",
+ "egui",
+ "emath",
+ "epaint",
+ "epaint_default_fonts",
+ "lock_api",
+ "log",
+ "nohash-hasher",
+ "once_cell",
+ "owned_ttf_parser",
+ "parking_lot",
+ "parking_lot_core",
+ "profiling",
+ "smallvec",
+ "ttf-parser",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3558,7 +3585,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rynir-desktop"
-version = "0.5.17"
+version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -3567,11 +3594,13 @@ dependencies = [
  "eframe",
  "if-addrs",
  "image",
+ "libloading",
  "moxcms",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "raw-window-handle",
+ "reelnotes-plugin-api",
  "rfd",
  "rodio",
  "serde",

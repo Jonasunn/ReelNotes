@@ -150,8 +150,19 @@ impl Default for Settings {
     }
 }
 
+/// `--profile <mappa>`: stillingar, viðbætur o.fl. í þessari möppu í stað þeirra venjulegu
+/// (t.d. myndir fyrir vefsíðu með tilbúnum stillingum, án stillinga notandans).
+static PROFILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_profile(dir: PathBuf) {
+    let _ = PROFILE.set(dir);
+}
+
 /// Windows: %APPDATA%\Rynir. Mac: ~/Library/Application Support/Rynir. Linux: ~/.config/Rynir.
 pub fn settings_path() -> PathBuf {
+    if let Some(dir) = PROFILE.get() {
+        return dir.join("settings.json");
+    }
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home)

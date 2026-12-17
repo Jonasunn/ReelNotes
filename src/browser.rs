@@ -247,7 +247,7 @@ fn plugin_items(app: &RynirApp, files: &[PathBuf]) -> Vec<(String, String, Strin
         for a in &p.manifest.actions {
             let fit: Vec<PathBuf> = files.iter().filter(|f| a.fits(f)).cloned().collect();
             if !fit.is_empty() {
-                let label = if fit.len() > 1 { format!("◆ {} ({})", a.label(), fit.len()) } else { format!("◆ {}", a.label()) };
+                let label = if fit.len() > 1 { format!("🔌 {} ({})", a.label(), fit.len()) } else { format!("🔌 {}", a.label()) };
                 out.push((p.manifest.id.clone(), a.id.clone(), label, fit));
             }
         }

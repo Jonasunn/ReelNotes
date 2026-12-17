@@ -21,13 +21,13 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 /// Útgáfa samskiptasniðsins. Viðbót sem biður um nýrra snið er ekki ræst.
-pub const API: u32 = 1;
+pub const API: u32 = reelnotes_plugin_api::API_VERSION;
 /// Ending viðbótarpakka.
 pub const EXT: &str = "rnplugin";
 /// Lýsingarskráin í pakkanum.
 pub const MANIFEST: &str = "plugin.json";
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct RunSpec {
     #[serde(default)]
     pub windows: Option<String>,
@@ -80,7 +80,12 @@ pub struct Manifest {
     pub description_en: String,
     #[serde(default = "one")]
     pub api: u32,
+    /// Sér forrit sem ReelNotes ræsir og talar við (snið 1).
+    #[serde(default)]
     pub run: RunSpec,
+    /// Flipaviðbót: safn (.dll / .dylib) sem teiknar flipa inni í glugga ReelNotes (snið 2).
+    #[serde(default)]
+    pub library: RunSpec,
     #[serde(default)]
     pub args: Vec<String>,
     /// Sýna viðbótina sem flipa við hlið Rýna / Klippa.
@@ -104,14 +109,15 @@ impl Manifest {
     }
     /// Forritið fyrir þetta stýrikerfi (slóð innan pakkans).
     pub fn run_file(&self) -> Option<&str> {
-        let r = if cfg!(windows) {
-            &self.run.windows
-        } else if cfg!(target_os = "macos") {
-            &self.run.macos
-        } else {
-            &self.run.linux
-        };
-        r.as_deref().filter(|s| !s.trim().is_empty())
+        for_os(&self.run)
+    }
+    /// Safn flipaviðbótar fyrir þetta stýrikerfi (slóð innan pakkans).
+    pub fn library_file(&self) -> Option<&str> {
+        for_os(&self.library)
+    }
+    /// Flipaviðbót (teiknar inni í glugga ReelNotes)?
+    pub fn is_tab_library(&self) -> bool {
+        self.library_file().is_some()
     }
     fn check(&self) -> Result<(), String> {
         let ok_id = !self.id.is_empty() && self.id.len() <= 64 && self.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
@@ -126,7 +132,7 @@ impl Manifest {
                 self.api
             ));
         }
-        let Some(run) = self.run_file() else {
+        let Some(run) = self.library_file().or(self.run_file()) else {
             return Err(crate::tf!("{} er ekki til fyrir þetta stýrikerfi.", "{} isn't available for this operating system.", self.name));
         };
         if Path::new(run).is_absolute() || run.split(['/', '\\']).any(|p| p == "..") {
@@ -134,6 +140,17 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+fn for_os(r: &RunSpec) -> Option<&str> {
+    let r = if cfg!(windows) {
+        &r.windows
+    } else if cfg!(target_os = "macos") {
+        &r.macos
+    } else {
+        &r.linux
+    };
+    r.as_deref().filter(|s| !s.trim().is_empty())
 }
 
 /// Uppsett viðbót.
@@ -237,9 +254,13 @@ pub fn install(file: &Path) -> Result<Manifest, String> {
         // eldri útgáfan til hliðar fyrst, svo hægt sé að skila henni ef eitthvað bregst
         let old = root.join(format!(".{}-gomul", m.id));
         let _ = std::fs::remove_dir_all(&old);
-        if let Err(e) = std::fs::rename(&dir, &old) {
-            let _ = std::fs::remove_dir_all(&tmp);
-            return Err(crate::tf!("Gat ekki skipt út eldri útgáfu ({e}). Er {} enn opið?", "Couldn't replace the older version ({e}). Is {} still open?", m.name));
+        if std::fs::rename(&dir, &old).is_err() {
+            // eldri útgáfan er í notkun (flipaviðbót sem er hlaðin inn): sú nýja bíður þar til
+            // ReelNotes er opnað næst
+            let pending = root.join(format!(".{}-bida", m.id));
+            let _ = std::fs::remove_dir_all(&pending);
+            std::fs::rename(&tmp, &pending).map_err(|e| e.to_string())?;
+            return Err(PENDING.to_string());
         }
         if let Err(e) = std::fs::rename(&tmp, &dir) {
             let _ = std::fs::rename(&old, &dir);
@@ -255,6 +276,23 @@ pub fn install(file: &Path) -> Result<Manifest, String> {
         let _ = std::fs::set_permissions(dir.join(run), std::fs::Permissions::from_mode(0o755));
     }
     Ok(m)
+}
+
+/// `install` skilar þessu þegar nýja útgáfan bíður næstu ræsingar ReelNotes.
+pub const PENDING: &str = "pending-restart";
+
+/// Uppfærslur sem biðu (eldri útgáfan var í notkun): settar á sinn stað við ræsingu.
+fn apply_pending() {
+    let root = plugins_dir();
+    let Ok(rd) = std::fs::read_dir(&root) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if let Some(id) = name.strip_prefix('.').and_then(|n| n.strip_suffix("-bida")) {
+            let dir = root.join(id);
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::rename(e.path(), &dir);
+        }
+    }
 }
 
 /// Fjarlægir uppsetta viðbót (stillingar hennar sjálfrar haldast).
@@ -300,12 +338,109 @@ pub struct Host {
     pub message: Option<(String, bool)>,
     /// Sameiginlega mappan lesin (einu sinni við ræsingu, svo þegar beðið er um það).
     shared_for: Option<String>,
+    /// Flipaviðbætur sem hafa verið hlaðnar inn (eða villan ef það tókst ekki).
+    tabs: HashMap<String, Result<Box<dyn reelnotes_plugin_api::Plugin>, String>>,
+}
+
+/// Það sem ReelNotes býður flipaviðbót: upplýsingar og beiðnir hennar (opna skrá o.fl.),
+/// afgreiddar eftir að hún hefur teiknað.
+pub struct Bridge {
+    pub ctx: egui::Context,
+    pub user: String,
+    pub library_folder: Option<PathBuf>,
+    pub selected: Vec<PathBuf>,
+    pub plugin_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub requests: Vec<FromPlugin>,
+}
+
+impl Bridge {
+    fn drag_set(&self, first: &Path) -> Vec<PathBuf> {
+        // ein af mörgum völdum skrám dregin: þær allar
+        if self.selected.len() > 1 && self.selected.iter().any(|p| p == first) {
+            self.selected.clone()
+        } else {
+            vec![first.to_path_buf()]
+        }
+    }
+}
+
+impl reelnotes_plugin_api::Host for Bridge {
+    fn english(&self) -> bool {
+        crate::i18n::en()
+    }
+    fn user_name(&self) -> String {
+        self.user.clone()
+    }
+    fn host_version(&self) -> String {
+        crate::updater::current_version().to_string()
+    }
+    fn library_folder(&self) -> Option<PathBuf> {
+        self.library_folder.clone()
+    }
+    fn selected_files(&self) -> Vec<PathBuf> {
+        self.selected.clone()
+    }
+    fn dragged_files(&self) -> Option<Vec<PathBuf>> {
+        egui::DragAndDrop::payload::<crate::edit::LibDrag>(&self.ctx).map(|d| self.drag_set(&d.0))
+    }
+    fn take_dragged_files(&mut self) -> Option<Vec<PathBuf>> {
+        egui::DragAndDrop::take_payload::<crate::edit::LibDrag>(&self.ctx).map(|d| self.drag_set(&d.0))
+    }
+    fn open_in_review(&mut self, path: &Path) {
+        self.requests.push(FromPlugin::Open(path.to_path_buf()));
+    }
+    fn show_in_library(&mut self, path: &Path) {
+        self.requests.push(FromPlugin::Reveal(path.to_path_buf()));
+    }
+    fn toast(&mut self, text: &str, error: bool) {
+        self.requests.push(FromPlugin::Toast(text.to_string(), error));
+    }
+    fn plugin_dir(&self) -> PathBuf {
+        self.plugin_dir.clone()
+    }
+    fn data_dir(&self) -> PathBuf {
+        self.data_dir.clone()
+    }
+}
+
+/// Mappa fyrir stillingar viðbótar (helst við uppfærslur hennar og ReelNotes).
+pub fn data_dir_for(id: &str) -> PathBuf {
+    crate::settings::settings_path().with_file_name("plugin-data").join(id)
+}
+
+/// Hleður flipaviðbót inn: fingrafar hennar þarf að vera það sama og ReelNotes (sami
+/// þýðandi og sama viðmótssafn), annars er hún ekki notuð.
+fn load_library(p: &Plugin, bridge: &mut Bridge) -> Result<Box<dyn reelnotes_plugin_api::Plugin>, String> {
+    use reelnotes_plugin_api as api;
+    let file = p.manifest.library_file().map(|f| p.dir.join(f)).ok_or_else(|| crate::tf!("{} er ekki til fyrir þetta stýrikerfi.", "{} isn't available for this operating system.", p.manifest.name))?;
+    unsafe {
+        let lib = libloading::Library::new(&file).map_err(|e| crate::tf!("Gat ekki hlaðið {}: {e}", "Couldn't load {}: {e}", p.manifest.name))?;
+        let fp: libloading::Symbol<api::FingerprintFn> = lib.get(api::FINGERPRINT_SYMBOL).map_err(|_| crate::tf!("{} er ekki flipaviðbót fyrir ReelNotes.", "{} isn't a ReelNotes tab plugin.", p.manifest.name))?;
+        let theirs = std::ffi::CStr::from_ptr(fp()).to_string_lossy().to_string();
+        if theirs != api::FINGERPRINT {
+            return Err(crate::tf!(
+                "{} {} var smíðuð fyrir aðra útgáfu af ReelNotes. Settu upp útgáfu af {} sem passar við ReelNotes {}.",
+                "{} {} was built for another version of ReelNotes. Install a version of {} made for ReelNotes {}.",
+                p.manifest.name,
+                p.manifest.version,
+                p.manifest.name,
+                crate::updater::current_version()
+            ));
+        }
+        let create: libloading::Symbol<api::CreateFn> = lib.get(api::CREATE_SYMBOL).map_err(|e| e.to_string())?;
+        let plugin = create(&bridge.ctx.clone(), bridge);
+        // safnið er aldrei losað (kóði þess er í notkun þar til ReelNotes lokast)
+        std::mem::forget(lib);
+        Ok(plugin)
+    }
 }
 
 impl Default for Host {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Host { plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
+        apply_pending();
+        Host { tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
     }
 }
 
@@ -341,6 +476,59 @@ impl Host {
 
     pub fn get(&self, id: &str) -> Option<&Plugin> {
         self.plugins.iter().find(|p| p.manifest.id == id)
+    }
+
+    /// Flipaviðbót (teiknar inni í glugga ReelNotes)?
+    pub fn is_tab(&self, id: &str) -> bool {
+        self.get(id).map(|p| p.manifest.is_tab_library()).unwrap_or(false)
+    }
+
+    /// Er flipaviðbótin hlaðin inn (þá er ekki hægt að skipta henni út fyrr en ReelNotes lokast)?
+    pub fn tab_loaded(&self, id: &str) -> bool {
+        matches!(self.tabs.get(id), Some(Ok(_)))
+    }
+
+    /// Kallar á flipaviðbót (hleður henni inn í fyrsta sinn).
+    pub fn with_tab(&mut self, id: &str, bridge: &mut Bridge, f: impl FnOnce(&mut dyn reelnotes_plugin_api::Plugin, &mut Bridge)) -> Result<(), String> {
+        if !self.tabs.contains_key(id) {
+            let p = self.get(id).cloned().ok_or_else(|| crate::tf!("Viðbótin {id} er ekki uppsett.", "The plugin {id} isn't installed."))?;
+            let loaded = load_library(&p, bridge);
+            self.tabs.insert(id.to_string(), loaded);
+        }
+        match self.tabs.get_mut(id) {
+            Some(Ok(p)) => {
+                if let Some(e) = p.failed() {
+                    return Err(crate::tf!("Viðbótin hætti að virka ({e}). Lokaðu ReelNotes og opnaðu aftur.", "The plugin stopped working ({e}). Close ReelNotes and open it again."));
+                }
+                f(p.as_mut(), bridge);
+                Ok(())
+            }
+            Some(Err(e)) => Err(e.clone()),
+            None => Err("not loaded".into()),
+        }
+    }
+
+    /// Flipaviðbætur sem eru hlaðnar inn fá að vinna í hverjum ramma (líka á öðrum flipum).
+    pub fn tick_tabs(&mut self, mut bridge_for: impl FnMut(&str) -> Bridge) -> Vec<FromPlugin> {
+        let mut out = Vec::new();
+        for (id, t) in self.tabs.iter_mut() {
+            if let Ok(p) = t {
+                if p.failed().is_none() {
+                    let mut b = bridge_for(id);
+                    let ctx = b.ctx.clone();
+                    p.tick(&ctx, &mut b);
+                    out.append(&mut b.requests);
+                }
+            }
+        }
+        out
+    }
+
+    /// ReelNotes er að loka: flipaviðbætur vista það sem þarf.
+    pub fn save_tabs(&mut self) {
+        for p in self.tabs.values_mut().flatten() {
+            p.save();
+        }
     }
 
     pub fn is_running(&mut self, id: &str) -> bool {

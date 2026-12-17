@@ -63,7 +63,9 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
             .frame(egui::Frame::default().fill(PANEL).inner_margin(egui::Margin::symmetric(10, 4)))
             .show(ctx, |ui| crate::browser::ui_library(app, ui, ctx));
     }
-    let editing = app.main_tab == MainTab::Edit && !welcome;
+    // flipi viðbótar: hann fær allt svæðið hægra megin við safnið (eins og klippiflipinn)
+    let plugin_tab = app.main_tab == MainTab::Plugin && !welcome;
+    let editing = (app.main_tab == MainTab::Edit && !welcome) || plugin_tab;
     if app.settings.show_notes && !app.fullscreen && !welcome && !editing {
         egui::SidePanel::right("notes")
             .default_width(340.0)
@@ -89,6 +91,8 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             if welcome {
                 ui_welcome(app, ui, ctx);
+            } else if plugin_tab {
+                app.plugin_tab_ui(ui);
             } else if editing {
                 // Myndband dregið úr safninu: á tímalínuna = þangað sem því er sleppt (tímalínan
                 // tekur það fyrst); annars staðar í klippiflipanum = aftast á tímalínuna.
@@ -440,10 +444,12 @@ fn ui_tabs(app: &mut RynirApp, ui: &mut egui::Ui) {
             app.set_tab(MainTab::Edit);
         }
         // Viðbætur sem vilja flipa: smellur opnar viðbótina (í eigin glugga) eða færir hana fram
-        let tabs: Vec<(String, String)> = app.plugins.plugins.iter().filter(|p| p.manifest.tab).map(|p| (p.manifest.id.clone(), p.manifest.name.clone())).collect();
+        let tabs: Vec<(String, String)> = app.plugins.plugins.iter().filter(|p| p.manifest.tab || p.manifest.is_tab_library()).map(|p| (p.manifest.id.clone(), p.manifest.name.clone())).collect();
         for (id, name) in tabs {
-            let tip = tf!("Opna {name} (viðbót, opnast í eigin glugga)", "Open {name} (plugin, opens in its own window)");
-            let (clicked, _) = doc_tab(ui, ui.id().with(("tab_plugin", &id)), &format!("◆  {name}"), &tip, false, false);
+            let in_window = app.plugins.is_tab(&id);
+            let tip = if in_window { tf!("{name} (viðbót)", "{name} (plugin)") } else { tf!("Opna {name} (viðbót, opnast í eigin glugga)", "Open {name} (plugin, opens in its own window)") };
+            let on = in_window && app.main_tab == MainTab::Plugin && app.plugin_tab.as_deref() == Some(id.as_str());
+            let (clicked, _) = doc_tab(ui, ui.id().with(("tab_plugin", &id)), &format!("🔌  {name}"), &tip, on, false);
             if clicked {
                 let ctx = ui.ctx().clone();
                 app.plugin_show(&ctx, &id);
@@ -483,7 +489,7 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
                 egui::Frame::default().fill(PANEL_2).corner_radius(6.0).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("◆ {}", m.name)).strong());
+                        ui.label(RichText::new(format!("🔌 {}", m.name)).strong());
                         ui.label(RichText::new(m.version.clone()).small().color(TEXT_DIM));
                         if running {
                             ui.label(RichText::new(t("● opin", "● open")).small().color(DONE));
@@ -521,7 +527,7 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
                 }
                 for (file, m, update) in offers {
                     ui.horizontal(|ui| {
-                        ui.label(format!("◆ {} {}", m.name, m.version));
+                        ui.label(format!("🔌 {} {}", m.name, m.version));
                         let label = if update { t("Uppfæra", "Update") } else { t("Setja upp", "Install") };
                         if ui.button(label).clicked() {
                             do_install = Some(file.clone());
@@ -784,7 +790,7 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.menu_button(t("Viðbætur", "Plugins"), |ui| {
             let installed: Vec<(String, String)> = app.plugins.plugins.iter().map(|p| (p.manifest.id.clone(), p.manifest.name.clone())).collect();
             for (id, name) in &installed {
-                if ui.button(tf!("◆ Opna {name}", "◆ Open {name}")).clicked() {
+                if ui.button(tf!("🔌 Opna {name}", "🔌 Open {name}")).clicked() {
                     ui.close_menu();
                     app.plugin_show(ctx, id);
                 }

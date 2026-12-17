@@ -72,7 +72,11 @@ jobs:
 
       - name: Rust
         shell: pwsh
-        run: rustup default stable-x86_64-pc-windows-msvc
+        # rust-toolchain.toml pins the compiler (tab plugins must be built with the same one)
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          rustup toolchain install
+          rustc --version
 
       - name: Download ffmpeg (GPL build by BtbN)
         shell: pwsh
@@ -172,6 +176,11 @@ jobs:
             lipo -create "$T/arm64/$t" "$T/amd64/$t" -output "packaging/mac-ffmpeg/$t"
             chmod 755 "packaging/mac-ffmpeg/$t"
           done
+
+      - name: Rust (the compiler pinned in rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustc --version
 
       - name: Build app and .dmg
         run: sh packaging/build-mac.sh

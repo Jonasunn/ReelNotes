@@ -1,22 +1,19 @@
 # ReelNotes plugins
 
-A plugin adds to ReelNotes without becoming part of it. It is a separate program that
-ReelNotes installs, opens and talks to, so a plugin can be closed source even though
-ReelNotes is open source: none of the plugin's code is built into ReelNotes.
+A plugin adds to ReelNotes without becoming part of ReelNotes' source code, so a plugin can
+be closed source even though ReelNotes is open source. There are two kinds:
 
-## What a plugin can do
-
-- Show up as a **tab** next to *Review* and *Edit* (and under the **Plugins** menu). Clicking
-  it opens the plugin in its own window, or brings that window forward.
-- Add **actions to the library's right-click menu** for the file types it handles. ReelNotes
-  sends the chosen files (several when several are selected) to the plugin.
-- Ask ReelNotes to **open a file** in Review, **show a file or folder** in the library, or
-  show a short **notice**.
+- **Tab plugins** (format 2): a library (`.dll` on Windows, `.dylib` on a Mac) that ReelNotes
+  loads and that draws **its own tab inside ReelNotes' window**, next to *Review* and *Edit*,
+  with ReelNotes' library on the left. It can take files dragged from the library, react to
+  right-click actions, open files in Review and show files in the library.
+- **Program plugins** (format 1): a separate program that ReelNotes starts and talks to over
+  standard input and output. Its tab or menu entry opens the program's own window.
 
 ## The package
 
 A plugin is one file, `<id>.rnplugin`: a zip with `plugin.json` at the top and the plugin's
-program(s).
+files.
 
 ```json
 {
@@ -25,9 +22,8 @@ program(s).
   "version": "1.0.0",
   "description_is": "Stutt lýsing á íslensku.",
   "description_en": "A short description in English.",
-  "api": 1,
-  "run": { "windows": "example.exe", "macos": "Example.app/Contents/MacOS/example" },
-  "args": ["--reelnotes-plugin"],
+  "api": 2,
+  "library": { "windows": "example.dll", "macos": "libexample.dylib" },
   "tab": true,
   "actions": [
     { "id": "send", "label_is": "Senda í Example", "label_en": "Send to Example",
@@ -39,12 +35,15 @@ program(s).
 - `id`: lower-case letters, digits, `-` and `_`. The plugin is installed in
   `<settings folder>/plugins/<id>/` (Windows: `%APPDATA%\Rynir\plugins\<id>\`, Mac:
   `~/Library/Application Support/Rynir/plugins/<id>/`). A newer package with the same id
-  replaces the installed one.
-- `run`: the program for each operating system, relative to the package (no `..`). A plugin
-  without an entry for this system can't be installed here.
-- `api`: the message format the plugin speaks (this document describes 1). ReelNotes refuses
+  replaces the installed one; if the installed tab plugin is in use, the new version takes
+  over the next time ReelNotes opens.
+- `library` (tab plugin) or `run` (program plugin): the file for each operating system,
+  relative to the package (no `..`). A plugin without an entry for this system can't be
+  installed here.
+- `api`: the format the plugin needs (2: tab plugins, 1: program plugins). ReelNotes refuses
   plugins that need a newer format.
-- `actions[].extensions`: which files the action is offered for; empty means every file.
+- `actions[].extensions`: which files a right-click action is offered for; empty means every
+  file.
 
 ## Installing and sharing
 
@@ -52,15 +51,57 @@ program(s).
 - Packages in `<shared folder>/_ReelNotes/plugins/` are offered to everyone who uses that
   shared folder: they appear under the **Plugins** menu as *Install* or *Update* (when newer
   than the installed one). *Offer to everyone…* copies a package there.
-- Only install plugins you trust: a plugin is a program that runs with your permissions.
+- Only install plugins you trust: a plugin runs with your permissions.
 
-## Messages
+## Tab plugins
+
+A tab plugin is a Rust library (`crate-type = ["cdylib"]`) that depends on the crate in
+[`plugin-api/`](../plugin-api) and draws with the same UI library as ReelNotes (egui; the
+crate re-exports it and pins every shared crate to the exact version ReelNotes uses):
+
+```rust
+use reelnotes_plugin_api::{egui, Host, Plugin};
+
+struct MyTab;
+
+impl Plugin for MyTab {
+    fn ui(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {
+        ui.heading("Hello from a plugin");
+        if let Some(files) = host.dragged_files() { /* show a drop target */ }
+    }
+    fn action(&mut self, action: &str, files: Vec<std::path::PathBuf>, host: &mut dyn Host) {}
+}
+
+fn create(_ctx: &egui::Context, _host: &mut dyn Host) -> Box<dyn Plugin> {
+    Box::new(MyTab)
+}
+reelnotes_plugin_api::export_plugin!(create);
+```
+
+`Host` gives the plugin ReelNotes' language and user name, the folder open in the library, the
+selected files, the files being dragged from the library (`dragged_files`, `take_dragged_files`
+when they are dropped on the plugin), and lets it open a file in Review, show a file in the
+library, show a notice, and find its own folder (`plugin_dir`) and a folder for its settings
+(`data_dir`, kept through updates). `tick` is called every frame, also while another tab is
+open; `save` when ReelNotes closes. While the plugin's tab is open, its keys and files dropped
+from Explorer/Finder are its own (ReelNotes keeps only the library's keys).
+
+**Same compiler, same libraries.** The plugin's code runs inside ReelNotes and shares its UI
+types, so both must be built with the same compiler (`rust-toolchain.toml` in ReelNotes pins
+it), for the same target, with debug assertions on or off alike, and with the same
+`plugin-api`. That is recorded in `FINGERPRINT`; ReelNotes compares the plugin's fingerprint
+with its own before using it and shows a message instead of loading a plugin built for another
+version. Build the plugin against the `plugin-api` of the ReelNotes version it is for. A panic
+inside the plugin is caught on the plugin's side and switches the plugin off; ReelNotes keeps
+running.
+
+## Program plugins
 
 ReelNotes starts the program with `args`, in the plugin's folder, with these environment
-variables: `REELNOTES_PLUGIN_API` (1), `REELNOTES_VERSION`, `REELNOTES_LANG` (`is` / `en`).
-It then talks to the program with **one JSON object per line**: ReelNotes writes to the
-program's standard input, the program writes to its standard output. Unknown messages and
-fields are ignored on both sides, so new ones can be added later.
+variables: `REELNOTES_PLUGIN_API`, `REELNOTES_VERSION`, `REELNOTES_LANG` (`is` / `en`). It
+then talks to the program with **one JSON object per line**: ReelNotes writes to the program's
+standard input, the program writes to its standard output. Unknown messages and fields are
+ignored on both sides.
 
 ReelNotes → plugin:
 
@@ -79,5 +120,3 @@ Plugin → ReelNotes:
 | `open` | `path` | Open this file in Review. |
 | `reveal` | `path` | Show this file or folder in the library. |
 | `toast` | `text`, `error` (true/false) | Show a short notice in ReelNotes. |
-
-Standard input closes when ReelNotes closes; a plugin should keep working without it.

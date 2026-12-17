@@ -183,11 +183,12 @@ impl Player {
     }
 }
 
-/// Flipar í miðjunni: rýna eða klippa.
+/// Flipar í miðjunni: rýna, klippa eða flipi viðbótar (hver þeirra er í `plugin_tab`).
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum MainTab {
     Review,
     Edit,
+    Plugin,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -226,6 +227,8 @@ pub struct RynirApp {
     pub play_order: Vec<PathBuf>,
     /// Viðbætur (plugins): uppsettar, í boði á sameiginlega svæðinu og í gangi.
     pub plugins: crate::plugins::Host,
+    /// Flipi hvaða viðbótar er opinn (þegar `main_tab` er `Plugin`).
+    pub plugin_tab: Option<String>,
     /// Fletta safninu að þessari skrá (einu sinni), t.d. þegar spilarinn fór á næsta myndband.
     pub lib_scroll_to: Option<PathBuf>,
     pub lib_back: Vec<PathBuf>,
@@ -449,6 +452,7 @@ impl RynirApp {
             lib_dir: start_dir.clone(),
             play_order: Vec::new(),
             plugins: crate::plugins::Host::default(),
+            plugin_tab: None,
             lib_scroll_to: None,
             lib_back: Vec::new(),
             lib_fwd: Vec::new(),
@@ -639,6 +643,12 @@ impl RynirApp {
             }
             if args.show_compress {
                 app.open_compress_dialog(&p, &ctx);
+            }
+        }
+        // `--plugin-tab <id>`: opnar flipa viðbótarinnar strax
+        if let Some(id) = args.plugin_tab.as_deref() {
+            if app.plugins.get(id).is_some() {
+                app.plugin_show(&ctx, id);
             }
         }
         app
@@ -1085,11 +1095,20 @@ impl RynirApp {
             return;
         }
         self.main_tab = tab;
-        if tab == MainTab::Edit {
+        if tab != MainTab::Review {
             self.set_playing(false);
-        } else if let Some(ed) = &mut self.editor {
-            ed.pause();
         }
+        if tab != MainTab::Edit {
+            if let Some(ed) = &mut self.editor {
+                ed.pause();
+            }
+        }
+    }
+
+    /// Opnar flipa viðbótar (hleður henni inn í fyrsta sinn).
+    pub fn open_plugin_tab(&mut self, id: &str) {
+        self.plugin_tab = Some(id.to_string());
+        self.set_tab(MainTab::Plugin);
     }
 
     /// Klippiforritið; búið til í fyrsta sinn sem þess er þörf.
@@ -1691,31 +1710,93 @@ impl RynirApp {
         }
     }
 
-    /// Opnar viðbót (eða færir glugga hennar fram).
+    /// Opnar viðbót: flipaviðbót opnast sem flipi, sér forrit opnast (eða færist fram).
     pub fn plugin_show(&mut self, ctx: &egui::Context, id: &str) {
+        if self.plugins.is_tab(id) {
+            self.open_plugin_tab(id);
+            return;
+        }
         let info = self.plugin_info();
         if let Err(e) = self.plugins.show(id, &info, ctx) {
             self.toast(e, true, None);
         }
     }
 
+    /// Það sem flipaviðbót fær frá ReelNotes í þessum ramma.
+    fn plugin_bridge(&self, ctx: &egui::Context, id: &str) -> crate::plugins::Bridge {
+        crate::plugins::Bridge {
+            ctx: ctx.clone(),
+            user: self.settings.user_name.clone(),
+            library_folder: self.lib_dir.clone().filter(|d| !crate::drives::is_computer(d)),
+            selected: self.copy_selection(),
+            plugin_dir: self.plugins.get(id).map(|p| p.dir.clone()).unwrap_or_default(),
+            data_dir: crate::plugins::data_dir_for(id),
+            requests: Vec::new(),
+        }
+    }
+
+    /// Teiknar flipa viðbótarinnar sem er opinn (svæðið hægra megin við safnið).
+    pub fn plugin_tab_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.plugin_tab.clone() else { return };
+        let ctx = ui.ctx().clone();
+        let mut bridge = self.plugin_bridge(&ctx, &id);
+        let res = self.plugins.with_tab(&id, &mut bridge, |p, b| p.ui(ui, b));
+        if let Err(e) = res {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                let name = self.plugins.get(&id).map(|p| p.manifest.name.clone()).unwrap_or(id.clone());
+                ui.label(egui::RichText::new(name).size(20.0).color(Color32::WHITE));
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(e).color(OPEN_RED));
+            });
+        }
+        let name = self.plugins.get(&id).map(|p| p.manifest.name.clone()).unwrap_or(id);
+        for r in bridge.requests {
+            self.plugin_request(&ctx, &name, r);
+        }
+    }
+
+    /// Flipaviðbætur fá að vinna í hverjum ramma (líka á öðrum flipum).
+    fn plugin_ticks(&mut self, ctx: &egui::Context) {
+        let ids: Vec<(String, crate::plugins::Bridge)> = self.plugins.plugins.iter().filter(|p| self.plugins.tab_loaded(&p.manifest.id)).map(|p| (p.manifest.id.clone(), self.plugin_bridge(ctx, &p.manifest.id))).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let mut bridges: std::collections::HashMap<String, crate::plugins::Bridge> = ids.into_iter().collect();
+        let reqs = self.plugins.tick_tabs(|id| bridges.remove(id).unwrap_or_else(|| crate::plugins::Bridge { ctx: ctx.clone(), user: String::new(), library_folder: None, selected: Vec::new(), plugin_dir: PathBuf::new(), data_dir: PathBuf::new(), requests: Vec::new() }));
+        for r in reqs {
+            self.plugin_request(ctx, "", r);
+        }
+    }
+
     /// Aðgerð viðbótar á skrár úr safninu (hægrismellsvalmyndin).
     pub fn plugin_action(&mut self, ctx: &egui::Context, id: &str, action: &str, files: &[PathBuf]) {
+        let name = self.plugins.get(id).map(|p| p.manifest.name.clone()).unwrap_or_default();
+        if self.plugins.is_tab(id) {
+            // flipaviðbót: flipinn opnast og hún fær skrárnar
+            self.open_plugin_tab(id);
+            let mut bridge = self.plugin_bridge(ctx, id);
+            let files = files.to_vec();
+            if let Err(e) = self.plugins.with_tab(id, &mut bridge, |p, b| p.action(action, files, b)) {
+                self.toast(e, true, None);
+            }
+            for r in bridge.requests {
+                self.plugin_request(ctx, &name, r);
+            }
+            return;
+        }
         let info = self.plugin_info();
         match self.plugins.action(id, action, files, &info, ctx) {
-            Ok(()) => {
-                let name = self.plugins.get(id).map(|p| p.manifest.name.clone()).unwrap_or_default();
-                self.say(crate::tf!("Sent til {name}: {} skrár", "Sent to {name}: {} files", files.len()));
-            }
+            Ok(()) => self.say(crate::tf!("Sent til {name}: {} skrár", "Sent to {name}: {} files", files.len())),
             Err(e) => self.toast(e, true, None),
         }
     }
 
     /// Setur viðbót upp úr pakka (eldri útgáfu er lokað og hún víkur).
     pub fn plugin_install(&mut self, file: &Path) {
-        let id = crate::plugins::read_package(file).map(|m| m.id);
-        if let Ok(id) = &id {
-            self.plugins.stop(id);
+        let m = crate::plugins::read_package(file);
+        if let Ok(m) = &m {
+            self.plugins.stop(&m.id);
         }
         match crate::plugins::install(file) {
             Ok(m) => {
@@ -1723,35 +1804,53 @@ impl RynirApp {
                 self.plugins.message = Some((crate::tf!("{} {} er uppsett.", "{} {} is installed.", m.name, m.version), false));
                 self.toast(crate::tf!("Viðbótin {} {} er uppsett", "The plugin {} {} is installed", m.name, m.version), false, None);
             }
+            Err(e) if e == crate::plugins::PENDING => {
+                let (name, version) = m.map(|m| (m.name, m.version)).unwrap_or_default();
+                let text = crate::tf!(
+                    "{name} {version} er tilbúin: hún tekur við næst þegar ReelNotes er opnað.",
+                    "{name} {version} is ready: it takes over the next time ReelNotes opens."
+                );
+                self.plugins.message = Some((text.clone(), false));
+                self.toast(text, false, None);
+            }
             Err(e) => self.plugins.message = Some((e, true)),
         }
     }
 
-    /// Skilaboð frá viðbótum: opna skrá, sýna í safninu, tilkynning.
+    /// Beiðni frá viðbót: opna skrá í Rýna, sýna í safninu eða tilkynning.
+    fn plugin_request(&mut self, ctx: &egui::Context, name: &str, msg: crate::plugins::FromPlugin) {
+        match msg {
+            crate::plugins::FromPlugin::Open(p) if p.is_file() => {
+                self.set_tab(MainTab::Review);
+                self.open_media(&p);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            crate::plugins::FromPlugin::Open(_) => {}
+            crate::plugins::FromPlugin::Reveal(p) => {
+                let dir = if p.is_dir() { Some(p.clone()) } else { p.parent().map(|d| d.to_path_buf()) };
+                if let Some(dir) = dir {
+                    self.settings.show_library = true;
+                    self.navigate(ctx, dir, true);
+                    if p.is_file() {
+                        self.lib_scroll_to = Some(p);
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+            crate::plugins::FromPlugin::Toast(text, error) => {
+                let text = if name.is_empty() { text } else { format!("{name}: {text}") };
+                self.toast(text, error, None)
+            }
+        }
+    }
+
+    /// Skilaboð frá viðbótum sem eru sér forrit.
     fn plugin_messages(&mut self, ctx: &egui::Context) {
         for (id, msg) in self.plugins.poll() {
             let name = self.plugins.get(&id).map(|p| p.manifest.name.clone()).unwrap_or(id);
-            match msg {
-                crate::plugins::FromPlugin::Open(p) if p.is_file() => {
-                    self.set_tab(MainTab::Review);
-                    self.open_media(&p);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
-                crate::plugins::FromPlugin::Open(_) => {}
-                crate::plugins::FromPlugin::Reveal(p) => {
-                    let dir = if p.is_dir() { Some(p.clone()) } else { p.parent().map(|d| d.to_path_buf()) };
-                    if let Some(dir) = dir {
-                        self.settings.show_library = true;
-                        self.navigate(ctx, dir, true);
-                        if p.is_file() {
-                            self.lib_scroll_to = Some(p);
-                        }
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    }
-                }
-                crate::plugins::FromPlugin::Toast(text, error) => self.toast(format!("{name}: {text}"), error, None),
-            }
+            self.plugin_request(ctx, &name, msg);
         }
+        self.plugin_ticks(ctx);
     }
 
     /// Myndbandið í Rýna á allan skjáinn (eins og í forskoðunarglugganum): frá sama ramma.
@@ -2262,7 +2361,8 @@ impl RynirApp {
 
     pub fn handle_keys(&mut self, ctx: &egui::Context) {
         // Mappa eða myndband dregið inn í gluggann úr Explorer/Finder.
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        // (í flipa viðbótar eru skrár sem dregnar eru inn hennar)
+        let dropped: Vec<PathBuf> = if self.main_tab == MainTab::Plugin { Vec::new() } else { ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect()) };
         // Í klippiflipanum fara myndbönd á tímalínuna og hljóðskrár á tónlistarrásina.
         // Klippiverkefni (.rnedit) dregið inn: opnað í klippiflipanum.
         if let Some(p) = dropped.iter().find(|f| is_edit_project(f)).cloned() {
@@ -2347,6 +2447,10 @@ impl RynirApp {
         }
         if self.main_tab == MainTab::Edit {
             self.editor_mut().shortcuts(ctx);
+            return;
+        }
+        // flipi viðbótar: lyklarnir eru hennar (nema safnið hér að ofan)
+        if self.main_tab == MainTab::Plugin {
             return;
         }
 
@@ -3203,6 +3307,7 @@ impl eframe::App for RynirApp {
                 // vista stillingar strax (t.d. lesin ping) áður en glugginn lokast
                 Settings::save_json(&self.settings.to_json());
                 self.plugins.host_closing();
+                self.plugins.save_tabs();
                 crate::ping::os_cleanup();
                 if let Some(l) = &self.lan {
                     l.bye();

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BrightIdea – BrightSign screens inside ReelNotes</title>
+  <meta name="description" content="BrightIdea is a plugin for ReelNotes: manage BrightSign screens, screen groups and presentations in BSN.cloud in their own tab, with ReelNotes' file library beside them.">
+  <meta property="og:title" content="BrightIdea – BrightSign screens inside ReelNotes">
+  <meta property="og:description" content="Screens, screen groups and presentations in BSN.cloud, in a tab inside ReelNotes. Drag your files from the library onto a presentation.">
+  <meta property="og:image" content="https://jonasunn.github.io/ReelNotes/brightidea/img/screens.png">
+  <meta property="og:url" content="https://jonasunn.github.io/ReelNotes/brightidea/">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://jonasunn.github.io/ReelNotes/brightidea/">
+  <meta name="theme-color" content="#121316">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    /* BrightIdea: ReelNotes' page style with the plugin's own green */
+    :root { --accent: #2fb36b; }
+    .plugin-badge { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px 6px 8px; color: var(--dim); font-size: 13.5px; margin-bottom: 22px; text-decoration: none; }
+    .plugin-badge img { width: 20px; height: 20px; }
+    .plugin-badge:hover { border-color: #3a3d45; color: var(--text); }
+    .getit { max-width: 860px; border: 1px solid rgba(47, 179, 107, 0.45); border-radius: var(--radius); padding: 28px 30px; background: linear-gradient(180deg, rgba(47, 179, 107, 0.08), transparent); }
+    .getit p { color: var(--dim); margin: 0 0 12px; font-size: 16px; }
+    .getit p:last-child { margin-bottom: 0; }
+    .getit b { color: var(--text); }
+    .menu-path { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+    @media (max-width: 860px) { .cards, .steps { grid-template-columns: 1fr; } .shots { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#top" aria-label="BrightIdea">
+    <img src="img/icon.svg" alt="" width="30" height="23">
+    <span>BrightIdea</span>
+  </a>
+  <nav class="links">
+    <a href="#features"><span lang="en">Features</span><span lang="is">Eiginleikar</span></a>
+    <a href="#how"><span lang="en">How it works</span><span lang="is">Svona virkar það</span></a>
+    <a href="#get"><span lang="en">Get it</span><span lang="is">Fáðu hana</span></a>
+  </nav>
+  <div class="nav-right">
+    <div class="lang" role="group" aria-label="Language">
+      <button data-set-lang="en" type="button">EN</button>
+      <button data-set-lang="is" type="button">IS</button>
+    </div>
+    <a class="btn btn-small" href="#get"><span lang="en">Get BrightIdea</span><span lang="is">Fáðu BrightIdea</span></a>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- 01 HERO -->
+  <section class="hero">
+    <div class="glow"></div>
+    <a class="plugin-badge" href="../">
+      <img src="../img/icon.svg" alt="">
+      <span lang="en">A plugin for ReelNotes</span><span lang="is">Viðbót fyrir ReelNotes</span>
+    </a>
+    <p class="kicker"><span class="num">01</span> / BrightIdea ·
+      <span lang="en">BrightSign · BSN.cloud</span><span lang="is">BrightSign · BSN.cloud</span></p>
+    <h1>
+      <span lang="en">Your screens,<br><em>right next to your files.</em></span>
+      <span lang="is">Skjáirnir þínir,<br><em>við hlið skránna.</em></span>
+    </h1>
+    <p class="lead">
+      <span lang="en">BrightIdea puts your BrightSign screens, screen groups and presentations in a tab inside ReelNotes. See what each screen is playing, build presentations on a timeline and drag pictures and videos straight from ReelNotes' library onto them.</span>
+      <span lang="is">BrightIdea setur BrightSign skjáina þína, skjáhópa og kynningar í flipa inni í ReelNotes. Sjáðu hvað hver skjár spilar, settu saman kynningar á tímalínu og dragðu myndir og myndbönd beint úr safni ReelNotes á þær.</span>
+    </p>
+    <div class="cta">
+      <a class="btn btn-primary" href="#get"><span lang="en">How to get it</span><span lang="is">Svona færðu hana</span></a>
+      <a class="btn btn-ghost" href="#features"><span lang="en">See what it does</span><span lang="is">Sjáðu hvað hún gerir</span></a>
+    </div>
+    <p class="fine">
+      <span lang="en">Windows 10/11 · macOS 11+ · Needs ReelNotes 0.6 or newer and a BrightSign (BSN.cloud) account</span>
+      <span lang="is">Windows 10/11 · macOS 11+ · Þarf ReelNotes 0.6 eða nýrra og BrightSign (BSN.cloud) aðgang</span>
+    </p>
+    <figure class="shot hero-shot">
+      <img src="img/screens.png" width="1440" height="880" alt="The BrightIdea tab in ReelNotes: screens, screen groups with what is playing, presentations and the chosen screen's controls">
+    </figure>
+  </section>
+
+  <!-- 02 FEATURES -->
+  <section id="features">
+    <p class="kicker"><span class="num">02</span> / <span lang="en">Features</span><span lang="is">Eiginleikar</span></p>
+    <h2>
+      <span lang="en">Everything on one <em>tab.</em></span>
+      <span lang="is">Allt í einum <em>flipa.</em></span>
+    </h2>
+    <div class="cards">
+      <article class="card">
+        <span class="n">01</span>
+        <h3><span lang="en">Screens and groups</span><span lang="is">Skjáir og skjáhópar</span></h3>
+        <p><span lang="en">Every screen with its group and the presentation running in it. Drag a screen to another group to move it.</span><span lang="is">Hver skjár með skjáhópnum sínum og kynningunni sem er í gangi í honum. Dragðu skjá á annan hóp til að færa hann.</span></p>
+      </article>
+      <article class="card">
+        <span class="n">02</span>
+        <h3><span lang="en">Control a screen</span><span lang="is">Stýrðu skjá</span></h3>
+        <p><span lang="en">Turn screens on and off, set brightness and volume, take a snapshot of what is on screen, restart the presentation or the player.</span><span lang="is">Kveiktu og slökktu, stilltu birtu og hljóð, taktu mynd af því sem skjárinn sýnir, endurræstu kynninguna eða spilarann.</span></p>
+      </article>
+      <article class="card">
+        <span class="n">03</span>
+        <h3><span lang="en">Presentations on a timeline</span><span lang="is">Kynningar á tímalínu</span></h3>
+        <p><span lang="en">Open a presentation and arrange pictures and videos on a timeline, set how long each one shows, preview it and publish.</span><span lang="is">Opnaðu kynningu og raðaðu myndum og myndböndum á tímalínu, veldu hve lengi hvert atriði sést, forskoðaðu og birtu.</span></p>
+      </article>
+      <article class="card">
+        <span class="n">04</span>
+        <h3><span lang="en">The day's schedule</span><span lang="is">Dagskrá dagsins</span></h3>
+        <p><span lang="en">Under the presentation: which presentation plays when, per group and day. Drag a presentation onto the line, or add morning, lunch or all day with one click.</span><span lang="is">Undir kynningunni: hvaða kynning spilar hvenær, fyrir hvern hóp og dag. Dragðu kynningu á línuna eða bættu við morgni, hádegi eða öllum deginum með einum smelli.</span></p>
+      </article>
+      <article class="card">
+        <span class="n">05</span>
+        <h3><span lang="en">ReelNotes' library</span><span lang="is">Safn ReelNotes</span></h3>
+        <p><span lang="en">The files on your computer and the shared server are in ReelNotes' library on the left. Drag them onto a presentation and they are uploaded to BSN.cloud.</span><span lang="is">Skrárnar á tölvunni og sameiginlega svæðinu eru í safni ReelNotes vinstra megin. Dragðu þær á kynningu og þær hlaðast upp í BSN.cloud.</span></p>
+      </article>
+      <article class="card">
+        <span class="n">06</span>
+        <h3><span lang="en">Send from the library</span><span lang="is">Sendu úr safninu</span></h3>
+        <p><span lang="en">Right-click pictures, videos or sound in the library and choose <b>Send to BrightSign content</b>: they go into the content library, several at once.</span><span lang="is">Hægrismelltu á myndir, myndbönd eða hljóð í safninu og veldu <b>Senda í BrightSign efnissafn</b>: þær fara í efnissafnið, margar í einu.</span></p>
+      </article>
+    </div>
+  </section>
+
+  <!-- 03 SCREENSHOTS -->
+  <section>
+    <p class="kicker"><span class="num">03</span> / <span lang="en">Inside ReelNotes</span><span lang="is">Inni í ReelNotes</span></p>
+    <h2>
+      <span lang="en">A presentation, <em>start to finish.</em></span>
+      <span lang="is">Kynning, <em>frá upphafi til enda.</em></span>
+    </h2>
+    <div class="shots">
+      <figure class="shot">
+        <img src="img/timeline.png" width="1440" height="880" loading="lazy" alt="A presentation open on its timeline, with its content library, player and details">
+        <figcaption><span lang="en">A presentation on its timeline, with the content library, player and details</span><span lang="is">Kynning á tímalínunni, með efnissafni, spilara og nánari upplýsingum</span></figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="img/day.png" width="1440" height="880" loading="lazy" alt="The day's schedule of a screen group">
+        <figcaption><span lang="en">The day's schedule: what each screen group plays and when</span><span lang="is">Dagskrá dagsins: hvað hver skjáhópur spilar og hvenær</span></figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="img/screens.png" width="1440" height="880" loading="lazy" alt="Screens, screen groups and presentations">
+        <figcaption><span lang="en">Screens, their groups and what is running, side by side</span><span lang="is">Skjáir, hópar þeirra og það sem er í gangi, hlið við hlið</span></figcaption>
+      </figure>
+    </div>
+    <p class="fine" style="margin-top:18px">
+      <span lang="en">The pictures show made-up screens, groups and presentations, not a real account.</span>
+      <span lang="is">Myndirnar sýna tilbúna skjái, hópa og kynningar, ekki raunverulegan aðgang.</span>
+    </p>
+  </section>
+
+  <!-- 04 HOW -->
+  <section id="how">
+    <p class="kicker"><span class="num">04</span> / <span lang="en">How it works</span><span lang="is">Svona virkar það</span></p>
+    <h2>
+      <span lang="en">Four steps, <em>no new app.</em></span>
+      <span lang="is">Fjögur skref, <em>ekkert nýtt forrit.</em></span>
+    </h2>
+    <ol class="steps">
+      <li>
+        <b><span lang="en">Have ReelNotes</span><span lang="is">Vertu með ReelNotes</span></b>
+        <span lang="en">ReelNotes 0.6 or newer, free for Windows and Mac. It updates itself.</span>
+        <span lang="is">ReelNotes 0.6 eða nýrra, ókeypis fyrir Windows og Mac. Það uppfærir sig sjálft.</span>
+      </li>
+      <li>
+        <b><span lang="en">Install BrightIdea</span><span lang="is">Settu BrightIdea upp</span></b>
+        <span lang="en">Under <span class="menu-path">Plugins</span> in ReelNotes, when it is offered on your shared server, or from the file you were given.</span>
+        <span lang="is">Undir <span class="menu-path">Viðbætur</span> í ReelNotes, þegar hún er í boði á sameiginlega svæðinu, eða úr skránni sem þú fékkst.</span>
+      </li>
+      <li>
+        <b><span lang="en">Sign in</span><span lang="is">Skráðu þig inn</span></b>
+        <span lang="en">Open the BrightIdea tab and sign in to your BrightSign (BSN.cloud) account once.</span>
+        <span lang="is">Opnaðu BrightIdea-flipann og skráðu þig einu sinni inn á BrightSign (BSN.cloud) aðganginn.</span>
+      </li>
+      <li>
+        <b><span lang="en">Drag and play</span><span lang="is">Dragðu og spilaðu</span></b>
+        <span lang="en">Drag files from the library onto a presentation, drag the presentation onto a screen group.</span>
+        <span lang="is">Dragðu skrár úr safninu á kynningu og kynninguna á skjáhóp.</span>
+      </li>
+    </ol>
+  </section>
+
+  <!-- 05 GET IT -->
+  <section id="get">
+    <p class="kicker"><span class="num">05</span> / <span lang="en">Get BrightIdea</span><span lang="is">Fáðu BrightIdea</span></p>
+    <h2>
+      <span lang="en">Offered at <em>your workplace.</em></span>
+      <span lang="is">Í boði á <em>vinnustaðnum.</em></span>
+    </h2>
+    <div class="getit">
+      <p>
+        <span lang="en">BrightIdea is not open source and is not downloaded here. Whoever looks after ReelNotes at your workplace puts it on the shared server with <span class="menu-path">Plugins › Manage plugins › Offer to everyone</span>.</span>
+        <span lang="is">BrightIdea er ekki opinn hugbúnaður og er ekki sótt hér. Sá sem sér um ReelNotes á vinnustaðnum setur hana á sameiginlega svæðið með <span class="menu-path">Viðbætur › Stjórna viðbótum › Bjóða öllum</span>.</span>
+      </p>
+      <p>
+        <span lang="en">After that, <b>BrightIdea</b> appears under <span class="menu-path">Plugins</span> in everyone's ReelNotes, with one click to install, and new versions are offered the same way.</span>
+        <span lang="is">Eftir það birtist <b>BrightIdea</b> undir <span class="menu-path">Viðbætur</span> í ReelNotes hjá öllum, uppsett með einum smelli, og nýjar útgáfur bjóðast á sama hátt.</span>
+      </p>
+      <p>
+        <span lang="en">Your BrightSign sign-in is kept only on your computer, sealed with your Windows user key. BrightIdea talks to BSN.cloud and your own players, nothing else.</span>
+        <span lang="is">Innskráningin á BrightSign er aðeins geymd á tölvunni þinni, innsigluð með Windows-lykli notandans. BrightIdea talar við BSN.cloud og þína eigin spilara, ekkert annað.</span>
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div>
+    <a class="brand" href="#top"><img src="img/icon.svg" alt="" width="22" height="22"><span>BrightIdea</span></a>
+    <p class="muted"><span lang="en">BrightSign screen management, a plugin for ReelNotes.</span><span lang="is">Stjórnun á BrightSign skjám, viðbót fyrir ReelNotes.</span></p>
+  </div>
+  <nav>
+    <a href="../"><span lang="en">ReelNotes</span><span lang="is">ReelNotes</span></a>
+    <a href="https://github.com/Jonasunn/ReelNotes/blob/main/docs/PLUGINS.md"><span lang="en">About plugins</span><span lang="is">Um viðbætur</span></a>
+  </nav>
+  <p class="muted small"><span lang="en">© BrightIdea · All rights reserved. BrightSign and BSN.cloud are trademarks of their owners.</span><span lang="is">© BrightIdea · Allur réttur áskilinn. BrightSign og BSN.cloud eru vörumerki eigenda sinna.</span></p>
+</footer>
+
+<script>
+  // Language: ?lang=is, then the last choice (shared with the ReelNotes page), else English.
+  (function () {
+    var root = document.documentElement;
+    function setLang(l) {
+      if (l !== "is") l = "en";
+      root.setAttribute("data-lang", l);
+      root.lang = l;
+      try { localStorage.setItem("rn-lang", l); } catch (e) {}
+      document.querySelectorAll("[data-set-lang]").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-set-lang") === l ? "true" : "false");
+      });
+      document.title = l === "is" ? "BrightIdea – BrightSign skjáir inni í ReelNotes" : "BrightIdea – BrightSign screens inside ReelNotes";
+    }
+    document.querySelectorAll("[data-set-lang]").forEach(function (b) {
+      b.addEventListener("click", function () { setLang(b.getAttribute("data-set-lang")); });
+    });
+    var fromUrl = new URLSearchParams(location.search).get("lang");
+    var saved = null;
+    try { saved = localStorage.getItem("rn-lang"); } catch (e) {}
+    setLang(fromUrl || saved || "en");
+  })();
+</script>
+</body>
+</html>

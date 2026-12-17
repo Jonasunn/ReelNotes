@@ -33,3 +33,7 @@ Thumbs.db
 
 # Closed-source plugins developed next to ReelNotes (each has its own private repository)
 /private-plugins/
+
+# Pictures of the old standalone BrightIdea (not part of the plugin page)
+/website/brightidea/img/content.png
+/website/brightidea/img/schedule.png

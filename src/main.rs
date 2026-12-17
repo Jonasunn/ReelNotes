@@ -74,6 +74,8 @@ pub struct Args {
     pub clean_metadata: Option<PathBuf>,
     /// `--preview <skrá>`: aðeins spilarinn (Explorer/Finder → Opna með → ReelNotes).
     pub preview: Option<PathBuf>,
+    /// `--plugin-tab <id>`: opnar flipa þessarar viðbótar við ræsingu.
+    pub plugin_tab: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -98,6 +100,7 @@ fn parse_args() -> Args {
         compress_puls: None,
         clean_metadata: None,
         preview: None,
+        plugin_tab: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -131,6 +134,13 @@ fn parse_args() -> Args {
             "--compress-puls" => args.compress_puls = it.next().map(PathBuf::from),
             "--clean-metadata" => args.clean_metadata = it.next().map(PathBuf::from),
             "--preview" => args.preview = it.next().map(PathBuf::from),
+            "--plugin-tab" => args.plugin_tab = it.next(),
+            // `--profile <mappa>`: stillingar og viðbætur úr þessari möppu (t.d. fyrir myndir á vefsíðu)
+            "--profile" => {
+                if let Some(d) = it.next() {
+                    settings::set_profile(std::path::absolute(&d).unwrap_or_else(|_| PathBuf::from(&d)));
+                }
+            }
             other if !other.starts_with('-') => args.open = Some(PathBuf::from(other)),
             _ => {}
         }

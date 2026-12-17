@@ -1,6 +1,6 @@
 [package]
 name = "rynir-desktop"
-version = "0.5.17"
+version = "0.6.0"
 edition = "2021"
 description = "ReelNotes - shared video review and simple editing for teams"
 license = "MIT"
@@ -29,6 +29,9 @@ chrono = "0.4"
 unicode-normalization = "0.1"
 # Zip: verkefni með skrám (.meditz), „Gera zip-skrá“ og afpökkun í safninu.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# Tab plugins (.dll / .dylib) drawn inside the window, and what they share with ReelNotes.
+libloading = "0.8"
+reelnotes-plugin-api = { path = "plugin-api" }
 
 # Draga skrár út úr Rýni í önnur forrit (Finder/Explorer o.fl.).
 [target.'cfg(target_os = "macos")'.dependencies.drag]
