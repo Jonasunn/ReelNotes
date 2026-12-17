@@ -111,6 +111,11 @@ internet is down. The interface is in **Icelandic** and **English**.
   Apple VideoToolbox to read and encode the video, often several times faster. ReelNotes tests
   which card works; if it fails it falls back to the processor by itself. Exact-size compression
   (like the 2.5 MB web banner) still uses the processor's two-pass encoding.
+- **Plugins:** separate programs that add to ReelNotes: their own tab next to Review and Edit,
+  and actions in the library's right-click menu. Install one with *Plugins → Manage plugins →
+  Install from file*, or put it in the shared folder (*Offer to everyone*) so everyone at work
+  can install it and its updates with one click. A plugin can be closed source; see
+  [docs/PLUGINS.md](docs/PLUGINS.md) for how to make one.
 - **Quiet updates:** *Help → Check for updates* downloads the new version from GitHub, installs it
   in the background without any installer windows or questions, keeps all settings, and
   reopens ReelNotes.

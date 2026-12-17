@@ -1,0 +1,542 @@
+//! Viðbætur (plugins): sér forrit sem ReelNotes setur upp, ræsir og talar við.
+//!
+//! Viðbót er pakki, `<nafn>.rnplugin` (zip), með `plugin.json` efst og forritinu sjálfu. Hún
+//! er sett upp í `%APPDATA%\Rynir\plugins\<id>\` (Mac: `~/Library/Application Support/Rynir/
+//! plugins/<id>/`). Pakkar sem liggja í `<sameiginleg mappa>/_ReelNotes/plugins/` birtast öllum
+//! á vinnustaðnum og þaðan er hægt að setja þá upp eða uppfæra með einum smelli.
+//!
+//! ReelNotes ræsir forrit viðbótarinnar og talar við það með einni JSON-línu í einu:
+//! ReelNotes → viðbót á staðalinntaki (stdin), viðbót → ReelNotes á staðalúttaki (stdout).
+//! Lýsing á sniðinu er í docs/PLUGINS.md. Viðbót getur því verið lokaður hugbúnaður þótt
+//! ReelNotes sé opinn hugbúnaður: ekkert af kóða hennar fer inn í ReelNotes.
+
+use eframe::egui;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+/// Útgáfa samskiptasniðsins. Viðbót sem biður um nýrra snið er ekki ræst.
+pub const API: u32 = 1;
+/// Ending viðbótarpakka.
+pub const EXT: &str = "rnplugin";
+/// Lýsingarskráin í pakkanum.
+pub const MANIFEST: &str = "plugin.json";
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RunSpec {
+    #[serde(default)]
+    pub windows: Option<String>,
+    #[serde(default)]
+    pub macos: Option<String>,
+    #[serde(default)]
+    pub linux: Option<String>,
+}
+
+/// Aðgerð sem viðbótin bætir í hægrismellsvalmynd safnsins.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ActionSpec {
+    pub id: String,
+    pub label_is: String,
+    #[serde(default)]
+    pub label_en: String,
+    /// Skráarendingar sem aðgerðin á við (tómt: allar skrár).
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+impl ActionSpec {
+    pub fn label(&self) -> &str {
+        if crate::i18n::en() && !self.label_en.is_empty() {
+            &self.label_en
+        } else {
+            &self.label_is
+        }
+    }
+    pub fn fits(&self, p: &Path) -> bool {
+        if p.is_dir() {
+            return false;
+        }
+        if self.extensions.is_empty() {
+            return true;
+        }
+        let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        self.extensions.iter().any(|x| x.trim_start_matches('.').eq_ignore_ascii_case(&e))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub description_is: String,
+    #[serde(default)]
+    pub description_en: String,
+    #[serde(default = "one")]
+    pub api: u32,
+    pub run: RunSpec,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Sýna viðbótina sem flipa við hlið Rýna / Klippa.
+    #[serde(default)]
+    pub tab: bool,
+    #[serde(default)]
+    pub actions: Vec<ActionSpec>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Manifest {
+    pub fn description(&self) -> &str {
+        if crate::i18n::en() && !self.description_en.is_empty() {
+            &self.description_en
+        } else {
+            &self.description_is
+        }
+    }
+    /// Forritið fyrir þetta stýrikerfi (slóð innan pakkans).
+    pub fn run_file(&self) -> Option<&str> {
+        let r = if cfg!(windows) {
+            &self.run.windows
+        } else if cfg!(target_os = "macos") {
+            &self.run.macos
+        } else {
+            &self.run.linux
+        };
+        r.as_deref().filter(|s| !s.trim().is_empty())
+    }
+    fn check(&self) -> Result<(), String> {
+        let ok_id = !self.id.is_empty() && self.id.len() <= 64 && self.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !ok_id {
+            return Err(crate::tf!("Ógilt auðkenni viðbótar: „{}“", "Invalid plugin id: “{}”", self.id));
+        }
+        if self.api > API {
+            return Err(crate::tf!(
+                "{} þarf nýrri útgáfu af ReelNotes (snið {}, þessi útgáfa styður {API}).",
+                "{} needs a newer ReelNotes (format {}, this version supports {API}).",
+                self.name,
+                self.api
+            ));
+        }
+        let Some(run) = self.run_file() else {
+            return Err(crate::tf!("{} er ekki til fyrir þetta stýrikerfi.", "{} isn't available for this operating system.", self.name));
+        };
+        if Path::new(run).is_absolute() || run.split(['/', '\\']).any(|p| p == "..") {
+            return Err(crate::i18n::t("Ógild slóð á forrit viðbótarinnar.", "Invalid plugin program path.").into());
+        }
+        Ok(())
+    }
+}
+
+/// Uppsett viðbót.
+#[derive(Clone, Debug)]
+pub struct Plugin {
+    pub manifest: Manifest,
+    pub dir: PathBuf,
+}
+
+impl Plugin {
+    pub fn exe(&self) -> Option<PathBuf> {
+        self.manifest.run_file().map(|r| self.dir.join(r))
+    }
+}
+
+/// Þar sem viðbætur þessa notanda eru settar upp.
+pub fn plugins_dir() -> PathBuf {
+    crate::settings::settings_path().with_file_name("plugins")
+}
+
+/// Viðbætur sem boðnar eru öllum á vinnustaðnum (í sameiginlegu möppunni).
+pub fn shared_dir(shared_root: &Path) -> PathBuf {
+    shared_root.join(crate::review::REVIEW_DIR_NAME).join("plugins")
+}
+
+/// Ber saman útgáfur: "1.2.10" > "1.2.9".
+pub fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> { v.trim().trim_start_matches(['v', 'V']).split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    let (x, y) = (parts(a), parts(b));
+    for i in 0..x.len().max(y.len()) {
+        let (p, q) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+        if p != q {
+            return p > q;
+        }
+    }
+    false
+}
+
+fn read_manifest_file(p: &Path) -> Result<Manifest, String> {
+    let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+    serde_json::from_str::<Manifest>(text.trim_start_matches('\u{feff}')).map_err(|e| crate::tf!("plugin.json er ógild: {e}", "plugin.json is invalid: {e}"))
+}
+
+/// Uppsettar viðbætur, í stafrófsröð.
+pub fn scan_installed() -> Vec<Plugin> {
+    let mut v: Vec<Plugin> = std::fs::read_dir(plugins_dir())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && !p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true))
+                .filter_map(|dir| read_manifest_file(&dir.join(MANIFEST)).ok().map(|manifest| Plugin { manifest, dir }))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by(|a, b| a.manifest.name.to_lowercase().cmp(&b.manifest.name.to_lowercase()));
+    v
+}
+
+/// Les plugin.json úr pakka án þess að afpakka hann.
+pub fn read_package(file: &Path) -> Result<Manifest, String> {
+    let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut za = zip::ZipArchive::new(BufReader::new(f)).map_err(|e| crate::tf!("Ekki gildur viðbótarpakki ({e})", "Not a valid plugin package ({e})"))?;
+    let mut entry = za.by_name(MANIFEST).map_err(|_| crate::i18n::t("plugin.json vantar í pakkann.", "plugin.json is missing from the package.").to_string())?;
+    let mut text = String::new();
+    entry.read_to_string(&mut text).map_err(|e| e.to_string())?;
+    let m: Manifest = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| crate::tf!("plugin.json er ógild: {e}", "plugin.json is invalid: {e}"))?;
+    m.check()?;
+    Ok(m)
+}
+
+/// Viðbætur í sameiginlegu möppunni (pakkinn og lýsing hans).
+pub fn scan_shared(shared_root: &Path) -> Vec<(PathBuf, Manifest)> {
+    let mut v: Vec<(PathBuf, Manifest)> = std::fs::read_dir(shared_dir(shared_root))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case(EXT)).unwrap_or(false))
+                .filter_map(|p| read_package(&p).ok().map(|m| (p, m)))
+                .collect()
+        })
+        .unwrap_or_default();
+    // sama viðbótin oftar en einu sinni: nýjasta útgáfan
+    v.sort_by(|a, b| a.1.id.cmp(&b.1.id).then_with(|| if newer(&a.1.version, &b.1.version) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }));
+    v.dedup_by(|b, a| a.1.id == b.1.id);
+    v
+}
+
+/// Setur viðbót upp úr pakka (eldri útgáfa sömu viðbótar víkur). Viðbótin má ekki vera í
+/// gangi (sjá `Host::stop`).
+pub fn install(file: &Path) -> Result<Manifest, String> {
+    let m = read_package(file)?;
+    let root = plugins_dir();
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let tmp = root.join(format!(".{}-ny", m.id));
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp).map_err(|e| e.to_string())?;
+    }
+    crate::ziputil::extract(file, &tmp)?;
+    let dir = root.join(&m.id);
+    if dir.exists() {
+        // eldri útgáfan til hliðar fyrst, svo hægt sé að skila henni ef eitthvað bregst
+        let old = root.join(format!(".{}-gomul", m.id));
+        let _ = std::fs::remove_dir_all(&old);
+        if let Err(e) = std::fs::rename(&dir, &old) {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(crate::tf!("Gat ekki skipt út eldri útgáfu ({e}). Er {} enn opið?", "Couldn't replace the older version ({e}). Is {} still open?", m.name));
+        }
+        if let Err(e) = std::fs::rename(&tmp, &dir) {
+            let _ = std::fs::rename(&old, &dir);
+            return Err(e.to_string());
+        }
+        let _ = std::fs::remove_dir_all(&old);
+    } else {
+        std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+    }
+    #[cfg(unix)]
+    if let Some(run) = m.run_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir.join(run), std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(m)
+}
+
+/// Fjarlægir uppsetta viðbót (stillingar hennar sjálfrar haldast).
+pub fn remove(id: &str) -> Result<(), String> {
+    let dir = plugins_dir().join(id);
+    std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
+}
+
+/// Skilaboð frá viðbót til ReelNotes.
+#[derive(Debug)]
+pub enum FromPlugin {
+    /// Opna skrá í Rýna.
+    Open(PathBuf),
+    /// Sýna skrá eða möppu í safninu.
+    Reveal(PathBuf),
+    /// Tilkynning (texti, villa?).
+    Toast(String, bool),
+}
+
+struct Running {
+    child: Child,
+    stdin: Option<ChildStdin>,
+}
+
+/// Upplýsingar sem viðbót fær um ReelNotes.
+pub struct HostInfo {
+    pub user: String,
+    pub shared_folder: String,
+    pub library_folder: String,
+}
+
+/// Heldur utan um uppsettar viðbætur og þær sem eru í gangi.
+pub struct Host {
+    pub plugins: Vec<Plugin>,
+    /// Viðbætur í sameiginlegu möppunni.
+    pub shared: Vec<(PathBuf, Manifest)>,
+    shared_rx: Option<Receiver<Vec<(PathBuf, Manifest)>>>,
+    running: HashMap<String, Running>,
+    tx: Sender<(String, String)>,
+    rx: Receiver<(String, String)>,
+    /// Viðbótaglugginn opinn.
+    pub open: bool,
+    pub message: Option<(String, bool)>,
+    /// Sameiginlega mappan lesin (einu sinni við ræsingu, svo þegar beðið er um það).
+    shared_for: Option<String>,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        Host { plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
+    }
+}
+
+impl Host {
+    pub fn rescan(&mut self) {
+        self.plugins = scan_installed();
+    }
+
+    /// Les sameiginlegu möppuna ef það hefur ekki verið gert fyrir þessa möppu (við ræsingu
+    /// og þegar önnur sameiginleg mappa er valin).
+    pub fn scan_shared_once(&mut self, shared_root: Option<PathBuf>, ctx: &egui::Context) {
+        let key = shared_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        if self.shared_for.as_deref() != Some(key.as_str()) {
+            self.shared_for = Some(key);
+            self.scan_shared_bg(shared_root, ctx);
+        }
+    }
+
+    /// Les sameiginlegu möppuna í bakgrunni (netdrif geta verið hæg).
+    pub fn scan_shared_bg(&mut self, shared_root: Option<PathBuf>, ctx: &egui::Context) {
+        let Some(root) = shared_root else {
+            self.shared.clear();
+            return;
+        };
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(scan_shared(&root));
+            ctx.request_repaint();
+        });
+        self.shared_rx = Some(rx);
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Plugin> {
+        self.plugins.iter().find(|p| p.manifest.id == id)
+    }
+
+    pub fn is_running(&mut self, id: &str) -> bool {
+        match self.running.get_mut(id) {
+            Some(r) => matches!(r.child.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    /// Viðbætur í sameiginlegu möppunni sem eru nýjar hér eða nýrri en sú uppsetta.
+    pub fn offers(&self) -> Vec<(PathBuf, Manifest, bool)> {
+        self.shared
+            .iter()
+            .filter_map(|(p, m)| match self.get(&m.id) {
+                None => Some((p.clone(), m.clone(), false)),
+                Some(i) if newer(&m.version, &i.manifest.version) => Some((p.clone(), m.clone(), true)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Ræsir viðbótina (ef hún er ekki þegar í gangi) og sendir henni skilaboð.
+    pub fn send(&mut self, id: &str, msg: Value, info: &HostInfo, ctx: &egui::Context) -> Result<(), String> {
+        if !self.is_running(id) {
+            self.launch(id, info, ctx)?;
+        }
+        let r = self.running.get_mut(id).ok_or("not running")?;
+        let ok = r.stdin.as_mut().map(|w| writeln!(w, "{msg}").and_then(|_| w.flush()).is_ok()).unwrap_or(false);
+        if ok {
+            Ok(())
+        } else {
+            Err(crate::i18n::t("Náði ekki sambandi við viðbótina.", "Couldn't reach the plugin.").into())
+        }
+    }
+
+    /// Opnar viðbótina (eða færir gluggann hennar fram ef hún er þegar opin).
+    pub fn show(&mut self, id: &str, info: &HostInfo, ctx: &egui::Context) -> Result<(), String> {
+        let running = self.is_running(id);
+        if running {
+            self.send(id, json!({"type": "show", "library_folder": info.library_folder}), info, ctx)
+        } else {
+            self.launch(id, info, ctx)
+        }
+    }
+
+    /// Aðgerð úr hægrismellsvalmynd safnsins.
+    pub fn action(&mut self, id: &str, action: &str, files: &[PathBuf], info: &HostInfo, ctx: &egui::Context) -> Result<(), String> {
+        let files: Vec<String> = files.iter().map(|p| p.display().to_string()).collect();
+        self.send(id, json!({"type": "action", "action": action, "files": files, "library_folder": info.library_folder}), info, ctx)
+    }
+
+    fn launch(&mut self, id: &str, info: &HostInfo, ctx: &egui::Context) -> Result<(), String> {
+        let plugin = self.get(id).cloned().ok_or_else(|| crate::tf!("Viðbótin {id} er ekki uppsett.", "The plugin {id} isn't installed."))?;
+        plugin.manifest.check()?;
+        let exe = plugin.exe().filter(|p| p.is_file()).ok_or_else(|| crate::tf!("Forrit viðbótarinnar {} fannst ekki.", "The program of the plugin {} wasn't found.", plugin.manifest.name))?;
+        let lang = if crate::i18n::en() { "en" } else { "is" };
+        let mut c = Command::new(&exe);
+        c.args(&plugin.manifest.args)
+            .current_dir(&plugin.dir)
+            .env("REELNOTES_PLUGIN_API", API.to_string())
+            .env("REELNOTES_VERSION", crate::updater::current_version())
+            .env("REELNOTES_LANG", lang)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        let mut child = c.spawn().map_err(|e| crate::tf!("Gat ekki opnað {}: {e}", "Couldn't open {}: {e}", plugin.manifest.name))?;
+        let stdout = child.stdout.take();
+        let mut stdin = child.stdin.take();
+        if let Some(out) = stdout {
+            let (tx, id2, ctx) = (self.tx.clone(), id.to_string(), ctx.clone());
+            std::thread::spawn(move || {
+                for line in BufReader::new(out).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send((id2.clone(), line)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+        let hello = json!({
+            "type": "hello",
+            "api": API,
+            "host": "ReelNotes",
+            "host_version": crate::updater::current_version(),
+            "lang": lang,
+            "user": info.user,
+            "shared_folder": info.shared_folder,
+            "library_folder": info.library_folder,
+        });
+        if let Some(w) = stdin.as_mut() {
+            let _ = writeln!(w, "{hello}").and_then(|_| w.flush());
+        }
+        self.running.insert(id.to_string(), Running { child, stdin });
+        Ok(())
+    }
+
+    /// Lokar viðbótinni (t.d. áður en ný útgáfa er sett upp): biður hana fyrst um að hætta.
+    pub fn stop(&mut self, id: &str) {
+        if let Some(mut r) = self.running.remove(id) {
+            if let Some(w) = r.stdin.as_mut() {
+                let _ = writeln!(w, "{}", json!({"type": "quit"})).and_then(|_| w.flush());
+            }
+            r.stdin = None;
+            let until = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < until {
+                if !matches!(r.child.try_wait(), Ok(None)) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = r.child.kill();
+            let _ = r.child.wait();
+        }
+    }
+
+    /// ReelNotes er að loka: viðbætur fá að vita það (þær ráða hvort þær loka líka).
+    pub fn host_closing(&mut self) {
+        for r in self.running.values_mut() {
+            if let Some(w) = r.stdin.as_mut() {
+                let _ = writeln!(w, "{}", json!({"type": "host_closing"})).and_then(|_| w.flush());
+            }
+        }
+    }
+
+    /// Skilaboð frá viðbótum síðan síðast.
+    pub fn poll(&mut self) -> Vec<(String, FromPlugin)> {
+        if let Some(v) = self.shared_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.shared = v;
+            self.shared_rx = None;
+        }
+        let mut out = Vec::new();
+        while let Ok((id, line)) = self.rx.try_recv() {
+            let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+            let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let msg = match s("type").as_str() {
+                "open" if !s("path").is_empty() => FromPlugin::Open(PathBuf::from(s("path"))),
+                "reveal" if !s("path").is_empty() => FromPlugin::Reveal(PathBuf::from(s("path"))),
+                "toast" if !s("text").is_empty() => FromPlugin::Toast(s("text"), v.get("error").and_then(|e| e.as_bool()).unwrap_or(false)),
+                _ => continue,
+            };
+            out.push((id, msg));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package(dir: &Path, manifest: &str) -> PathBuf {
+        let file = dir.join("prufa.rnplugin");
+        let f = std::fs::File::create(&file).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let o = zip::write::SimpleFileOptions::default();
+        zw.start_file(MANIFEST, o).unwrap();
+        zw.write_all(manifest.as_bytes()).unwrap();
+        zw.start_file("bin/prufa.exe", o).unwrap();
+        zw.write_all(b"x").unwrap();
+        zw.finish().unwrap();
+        file
+    }
+
+    /// shots/test.rnplugin (ef til): athugar raunverulegan viðbótarpakka.
+    #[test]
+    fn real_package_if_given() {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots").join("test.rnplugin");
+        if !p.is_file() {
+            return;
+        }
+        let m = read_package(&p).expect("package is valid");
+        assert!(m.run_file().is_some());
+        println!("{} {} actions={} tab={}", m.name, m.version, m.actions.len(), m.tab);
+    }
+
+    #[test]
+    fn package_manifest_is_read_and_checked() {
+        let dir = std::env::temp_dir().join(format!("reelnotes-plugin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = r#"{"id":"prufa","name":"Prufa","version":"1.2.0","run":{"windows":"bin/prufa.exe","macos":"bin/prufa","linux":"bin/prufa"},"tab":true,
+            "actions":[{"id":"senda","label_is":"Senda","label_en":"Send","extensions":["mp4","JPG"]}]}"#;
+        let m = read_package(&package(&dir, good)).unwrap();
+        assert_eq!(m.id, "prufa");
+        assert!(m.tab);
+        assert!(m.actions[0].fits(Path::new("a.MP4")) && m.actions[0].fits(Path::new("b.jpg")) && !m.actions[0].fits(Path::new("c.txt")));
+        let too_new = good.replace(r#""id":"prufa""#, r#""id":"prufa","api":99"#);
+        assert!(read_package(&package(&dir, &too_new)).is_err());
+        let escape = good.replace("bin/prufa.exe", "../prufa.exe").replace("bin/prufa\"", "../prufa\"");
+        assert!(read_package(&package(&dir, &escape)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(newer("1.0.10", "1.0.9") && !newer("1.0.4", "1.0.4"));
+    }
+}

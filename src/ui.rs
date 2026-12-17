@@ -113,6 +113,9 @@ pub fn draw(app: &mut RynirApp, ctx: &egui::Context) {
     if app.show_help {
         ui_help(app, ctx);
     }
+    if app.plugins.open {
+        ui_plugins(app, ctx);
+    }
     crate::compress_ui::ui_dialog(app, ctx);
     ui_delete_confirm(app, ctx);
     ui_delete_many(app, ctx);
@@ -436,7 +439,151 @@ fn ui_tabs(app: &mut RynirApp, ui: &mut egui::Ui) {
         if clicked {
             app.set_tab(MainTab::Edit);
         }
+        // Viðbætur sem vilja flipa: smellur opnar viðbótina (í eigin glugga) eða færir hana fram
+        let tabs: Vec<(String, String)> = app.plugins.plugins.iter().filter(|p| p.manifest.tab).map(|p| (p.manifest.id.clone(), p.manifest.name.clone())).collect();
+        for (id, name) in tabs {
+            let tip = tf!("Opna {name} (viðbót, opnast í eigin glugga)", "Open {name} (plugin, opens in its own window)");
+            let (clicked, _) = doc_tab(ui, ui.id().with(("tab_plugin", &id)), &format!("◆  {name}"), &tip, false, false);
+            if clicked {
+                let ctx = ui.ctx().clone();
+                app.plugin_show(&ctx, &id);
+            }
+        }
     });
+}
+
+/// Viðbætur: uppsettar, í boði á sameiginlega svæðinu, setja upp úr skrá.
+fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
+    let mut open = app.plugins.open;
+    let mut do_show: Option<String> = None;
+    let mut do_remove: Option<String> = None;
+    let mut do_install: Option<std::path::PathBuf> = None;
+    let mut rescan = false;
+    let shared_root = app.shared_root();
+    egui::Window::new(t("Viðbætur", "Plugins"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.label(RichText::new(t(
+                "Viðbætur bæta við ReelNotes. Hver viðbót er sér forrit sem opnast úr ReelNotes og getur tekið við skrám úr safninu. Settu aðeins upp viðbætur sem þú treystir.",
+                "Plugins add to ReelNotes. Each plugin is a separate program that opens from ReelNotes and can take files from the library. Only install plugins you trust.",
+            )).small().color(TEXT_DIM));
+            ui.add_space(8.0);
+            ui.label(RichText::new(t("Uppsettar", "Installed")).strong());
+            let installed = app.plugins.plugins.clone();
+            if installed.is_empty() {
+                ui.label(RichText::new(t("Engin viðbót er uppsett.", "No plugins are installed.")).color(TEXT_DIM));
+            }
+            for p in &installed {
+                let m = &p.manifest;
+                let running = app.plugins.is_running(&m.id);
+                egui::Frame::default().fill(PANEL_2).corner_radius(6.0).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("◆ {}", m.name)).strong());
+                        ui.label(RichText::new(m.version.clone()).small().color(TEXT_DIM));
+                        if running {
+                            ui.label(RichText::new(t("● opin", "● open")).small().color(DONE));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(RichText::new(t("Fjarlægja", "Remove")).color(OPEN_RED)).clicked() {
+                                do_remove = Some(m.id.clone());
+                            }
+                            if ui.button(t("Opna", "Open")).clicked() {
+                                do_show = Some(m.id.clone());
+                            }
+                        });
+                    });
+                    if !m.description().is_empty() {
+                        ui.label(RichText::new(m.description()).small().color(TEXT_DIM));
+                    }
+                    if !m.actions.is_empty() {
+                        let names: Vec<&str> = m.actions.iter().map(|a| a.label()).collect();
+                        ui.label(RichText::new(tf!("Í safninu (hægrismella): {}", "In the library (right-click): {}", names.join(" · "))).small().color(TEXT_DIM));
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            let offers = app.plugins.offers();
+            if shared_root.is_some() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t("Á sameiginlega svæðinu", "On the shared server")).strong());
+                    if ui.small_button("⟳").on_hover_text(t("Leita aftur", "Look again")).clicked() {
+                        rescan = true;
+                    }
+                });
+                if offers.is_empty() {
+                    ui.label(RichText::new(t("Ekkert nýtt þar.", "Nothing new there.")).small().color(TEXT_DIM));
+                }
+                for (file, m, update) in offers {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("◆ {} {}", m.name, m.version));
+                        let label = if update { t("Uppfæra", "Update") } else { t("Setja upp", "Install") };
+                        if ui.button(label).clicked() {
+                            do_install = Some(file.clone());
+                        }
+                    });
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(t("Setja upp úr skrá…", "Install from file…")).clicked() {
+                    if let Some(f) = rfd::FileDialog::new().set_title(t("Veldu viðbót", "Choose a plugin")).add_filter("ReelNotes plugin", &[crate::plugins::EXT]).pick_file() {
+                        do_install = Some(f);
+                    }
+                }
+                if let Some(root) = &shared_root {
+                    if ui
+                        .button(t("Bjóða öllum…", "Offer to everyone…"))
+                        .on_hover_text(t(
+                            "Afrita viðbótarskrá á sameiginlega svæðið: allir á vinnustaðnum sjá hana hér og geta sett hana upp.",
+                            "Copy a plugin file to the shared server: everyone at work sees it here and can install it.",
+                        ))
+                        .clicked()
+                    {
+                        if let Some(f) = rfd::FileDialog::new().set_title(t("Veldu viðbót til að bjóða öllum", "Choose a plugin to offer everyone")).add_filter("ReelNotes plugin", &[crate::plugins::EXT]).pick_file() {
+                            let dir = crate::plugins::shared_dir(root);
+                            let res = crate::plugins::read_package(&f).and_then(|m| {
+                                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                                std::fs::copy(&f, dir.join(format!("{}.{}", m.id, crate::plugins::EXT))).map_err(|e| e.to_string())?;
+                                Ok(m)
+                            });
+                            app.plugins.message = Some(match res {
+                                Ok(m) => (tf!("{} {} er nú í boði fyrir alla.", "{} {} is now offered to everyone.", m.name, m.version), false),
+                                Err(e) => (e, true),
+                            });
+                            rescan = true;
+                        }
+                    }
+                }
+            });
+            if let Some((msg, err)) = &app.plugins.message {
+                ui.add_space(4.0);
+                ui.label(RichText::new(msg.clone()).small().color(if *err { OPEN_RED } else { DONE }));
+            }
+        });
+    app.plugins.open = open;
+    if let Some(id) = do_show {
+        app.plugin_show(ctx, &id);
+    }
+    if let Some(id) = do_remove {
+        app.plugins.stop(&id);
+        app.plugins.message = Some(match crate::plugins::remove(&id) {
+            Ok(()) => (t("Viðbótin var fjarlægð.", "The plugin was removed.").to_string(), false),
+            Err(e) => (e, true),
+        });
+        app.plugins.rescan();
+    }
+    if let Some(f) = do_install {
+        app.plugin_install(&f);
+    }
+    if rescan {
+        app.plugins.scan_shared_bg(shared_root, ctx);
+    }
 }
 
 fn ui_status(app: &mut RynirApp, ui: &mut egui::Ui) {
@@ -632,6 +779,31 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.fullscreen = !app.fullscreen;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(app.fullscreen));
                 ui.close_menu();
+            }
+        });
+        ui.menu_button(t("Viðbætur", "Plugins"), |ui| {
+            let installed: Vec<(String, String)> = app.plugins.plugins.iter().map(|p| (p.manifest.id.clone(), p.manifest.name.clone())).collect();
+            for (id, name) in &installed {
+                if ui.button(tf!("◆ Opna {name}", "◆ Open {name}")).clicked() {
+                    ui.close_menu();
+                    app.plugin_show(ctx, id);
+                }
+            }
+            let offers = app.plugins.offers();
+            for (file, m, update) in &offers {
+                let label = if *update { tf!("Uppfæra {} í {}", "Update {} to {}", m.name, m.version) } else { tf!("Setja upp {} {}", "Install {} {}", m.name, m.version) };
+                if ui.button(label).on_hover_text(t("Í boði á sameiginlega svæðinu", "Offered on the shared server")).clicked() {
+                    ui.close_menu();
+                    app.plugin_install(file);
+                }
+            }
+            if !installed.is_empty() || !offers.is_empty() {
+                ui.separator();
+            }
+            if ui.button(t("Stjórna viðbótum…", "Manage plugins…")).clicked() {
+                ui.close_menu();
+                app.plugins.open = true;
+                app.plugins.message = None;
             }
         });
         ui.menu_button(t("Hjálp", "Help"), |ui| {

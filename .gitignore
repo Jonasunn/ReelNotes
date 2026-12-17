@@ -30,3 +30,6 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# Closed-source plugins developed next to ReelNotes (each has its own private repository)
+/private-plugins/

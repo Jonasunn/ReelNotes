@@ -236,6 +236,37 @@ enum LibAction {
     Unzip(PathBuf),
     /// Opna klippiverkefni (.rnedit / .meditz) í klippiflipanum.
     OpenProject(PathBuf),
+    /// Aðgerð viðbótar (auðkenni viðbótar, aðgerð, skrár).
+    Plugin(String, String, Vec<PathBuf>),
+}
+
+/// Aðgerðir viðbóta sem eiga við þessar skrár: (viðbót, aðgerð, texti, skrárnar sem passa).
+fn plugin_items(app: &RynirApp, files: &[PathBuf]) -> Vec<(String, String, String, Vec<PathBuf>)> {
+    let mut out = Vec::new();
+    for p in &app.plugins.plugins {
+        for a in &p.manifest.actions {
+            let fit: Vec<PathBuf> = files.iter().filter(|f| a.fits(f)).cloned().collect();
+            if !fit.is_empty() {
+                let label = if fit.len() > 1 { format!("◆ {} ({})", a.label(), fit.len()) } else { format!("◆ {}", a.label()) };
+                out.push((p.manifest.id.clone(), a.id.clone(), label, fit));
+            }
+        }
+    }
+    out
+}
+
+/// Hnappar viðbóta í hægrismellsvalmyndinni.
+fn plugin_buttons(ui: &mut egui::Ui, items: &[(String, String, String, Vec<PathBuf>)], acts: &mut Vec<LibAction>) {
+    if items.is_empty() {
+        return;
+    }
+    ui.separator();
+    for (id, action, label, files) in items {
+        if ui.button(label).clicked() {
+            acts.push(LibAction::Plugin(id.clone(), action.clone(), files.clone()));
+            ui.close_menu();
+        }
+    }
 }
 
 fn zip_button(ui: &mut egui::Ui, items: Vec<PathBuf>, acts: &mut Vec<LibAction>) {
@@ -914,6 +945,7 @@ pub fn ui_library(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 
     for a in acts {
         match a {
+            LibAction::Plugin(id, action, files) => app.plugin_action(ctx, &id, &action, &files),
             LibAction::Navigate(d) => {
                 app.lib_filter.clear();
                 app.lib_view = LibView::All;
@@ -1443,6 +1475,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
         app.lib_file_pick = None;
     }
     let many: Vec<PathBuf> = if app.lib_multi.len() > 1 && app.lib_multi.contains(&item.path) { app.lib_multi.clone() } else { Vec::new() };
+    let plug = if app.plugins.plugins.is_empty() { Vec::new() } else { plugin_items(app, if many.is_empty() { std::slice::from_ref(&item.path) } else { &many }) };
     resp.context_menu(|ui| {
         if !many.is_empty() {
             // margar valdar: aðgerðir fyrir þær allar
@@ -1491,6 +1524,7 @@ fn video_row(app: &mut RynirApp, ui: &mut egui::Ui, item: &LibItem, current: Opt
                 ui.close_menu();
             }
         }
+        plugin_buttons(ui, &plug, acts);
         ui.separator();
         if ui.button(tf!("Sýna í {}", "Show in {}", file_manager())).clicked() {
             acts.push(LibAction::Reveal(item.path.clone()));
@@ -1573,6 +1607,7 @@ fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFil
     } else if resp.clicked() {
         acts.push(LibAction::PickFile(o.path.clone()));
     }
+    let plug = if app.plugins.plugins.is_empty() { Vec::new() } else { plugin_items(app, if many.is_empty() { std::slice::from_ref(&o.path) } else { &many }) };
     resp.context_menu(|ui| {
         if !many.is_empty() {
             ui.label(RichText::new(tf!("{} valin", "{} selected", many.len())).small().color(TEXT_DIM));
@@ -1595,6 +1630,7 @@ fn other_row(app: &mut RynirApp, ui: &mut egui::Ui, o: &crate::library::OtherFil
             acts.push(LibAction::OpenSystem(o.path.clone()));
             ui.close_menu();
         }
+        plugin_buttons(ui, &plug, acts);
         if many.is_empty() {
             zip_button(ui, vec![o.path.clone()], acts);
         }

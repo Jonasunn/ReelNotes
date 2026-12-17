@@ -18,6 +18,7 @@ mod logo;
 mod player_app;
 mod select_sync;
 mod resume;
+mod plugins;
 #[cfg(target_os = "macos")]
 mod mac_open;
 mod export;

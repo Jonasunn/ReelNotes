@@ -224,6 +224,8 @@ pub struct RynirApp {
     pub lib_dir: Option<PathBuf>,
     /// Myndbönd og myndir í opnu möppunni, í sömu röð og safnið sýnir þau (fyrir ⏮ / ⏭ í spilaranum).
     pub play_order: Vec<PathBuf>,
+    /// Viðbætur (plugins): uppsettar, í boði á sameiginlega svæðinu og í gangi.
+    pub plugins: crate::plugins::Host,
     /// Fletta safninu að þessari skrá (einu sinni), t.d. þegar spilarinn fór á næsta myndband.
     pub lib_scroll_to: Option<PathBuf>,
     pub lib_back: Vec<PathBuf>,
@@ -446,6 +448,7 @@ impl RynirApp {
             tree_rx,
             lib_dir: start_dir.clone(),
             play_order: Vec::new(),
+            plugins: crate::plugins::Host::default(),
             lib_scroll_to: None,
             lib_back: Vec::new(),
             lib_fwd: Vec::new(),
@@ -1677,6 +1680,78 @@ impl RynirApp {
             self.open_media(path);
         }
         self.lib_scroll_to = Some(path.to_path_buf());
+    }
+
+    /// Það sem viðbót fær að vita um ReelNotes þegar hún er opnuð.
+    pub fn plugin_info(&self) -> crate::plugins::HostInfo {
+        crate::plugins::HostInfo {
+            user: self.settings.user_name.clone(),
+            shared_folder: self.settings.shared_folder.trim().to_string(),
+            library_folder: self.lib_dir.as_ref().filter(|d| !crate::drives::is_computer(d)).map(|d| d.display().to_string()).unwrap_or_default(),
+        }
+    }
+
+    /// Opnar viðbót (eða færir glugga hennar fram).
+    pub fn plugin_show(&mut self, ctx: &egui::Context, id: &str) {
+        let info = self.plugin_info();
+        if let Err(e) = self.plugins.show(id, &info, ctx) {
+            self.toast(e, true, None);
+        }
+    }
+
+    /// Aðgerð viðbótar á skrár úr safninu (hægrismellsvalmyndin).
+    pub fn plugin_action(&mut self, ctx: &egui::Context, id: &str, action: &str, files: &[PathBuf]) {
+        let info = self.plugin_info();
+        match self.plugins.action(id, action, files, &info, ctx) {
+            Ok(()) => {
+                let name = self.plugins.get(id).map(|p| p.manifest.name.clone()).unwrap_or_default();
+                self.say(crate::tf!("Sent til {name}: {} skrár", "Sent to {name}: {} files", files.len()));
+            }
+            Err(e) => self.toast(e, true, None),
+        }
+    }
+
+    /// Setur viðbót upp úr pakka (eldri útgáfu er lokað og hún víkur).
+    pub fn plugin_install(&mut self, file: &Path) {
+        let id = crate::plugins::read_package(file).map(|m| m.id);
+        if let Ok(id) = &id {
+            self.plugins.stop(id);
+        }
+        match crate::plugins::install(file) {
+            Ok(m) => {
+                self.plugins.rescan();
+                self.plugins.message = Some((crate::tf!("{} {} er uppsett.", "{} {} is installed.", m.name, m.version), false));
+                self.toast(crate::tf!("Viðbótin {} {} er uppsett", "The plugin {} {} is installed", m.name, m.version), false, None);
+            }
+            Err(e) => self.plugins.message = Some((e, true)),
+        }
+    }
+
+    /// Skilaboð frá viðbótum: opna skrá, sýna í safninu, tilkynning.
+    fn plugin_messages(&mut self, ctx: &egui::Context) {
+        for (id, msg) in self.plugins.poll() {
+            let name = self.plugins.get(&id).map(|p| p.manifest.name.clone()).unwrap_or(id);
+            match msg {
+                crate::plugins::FromPlugin::Open(p) if p.is_file() => {
+                    self.set_tab(MainTab::Review);
+                    self.open_media(&p);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                crate::plugins::FromPlugin::Open(_) => {}
+                crate::plugins::FromPlugin::Reveal(p) => {
+                    let dir = if p.is_dir() { Some(p.clone()) } else { p.parent().map(|d| d.to_path_buf()) };
+                    if let Some(dir) = dir {
+                        self.settings.show_library = true;
+                        self.navigate(ctx, dir, true);
+                        if p.is_file() {
+                            self.lib_scroll_to = Some(p);
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                }
+                crate::plugins::FromPlugin::Toast(text, error) => self.toast(format!("{name}: {text}"), error, None),
+            }
+        }
     }
 
     /// Myndbandið í Rýna á allan skjáinn (eins og í forskoðunarglugganum): frá sama ramma.
@@ -3127,6 +3202,7 @@ impl eframe::App for RynirApp {
             if !cancel {
                 // vista stillingar strax (t.d. lesin ping) áður en glugginn lokast
                 Settings::save_json(&self.settings.to_json());
+                self.plugins.host_closing();
                 crate::ping::os_cleanup();
                 if let Some(l) = &self.lan {
                     l.bye();
@@ -3135,6 +3211,12 @@ impl eframe::App for RynirApp {
         }
         // hakið fyrir skjákortið er líka í útflutningsglugganum: geyma valið í stillingunum
         self.settings.gpu = crate::hw::enabled();
+        // Viðbætur: sameiginlega mappan lesin einu sinni (viðbætur í boði) og skilaboð afgreidd
+        if self.screenshot.is_none() {
+            let root = self.shared_root();
+            self.plugins.scan_shared_once(root, ctx);
+        }
+        self.plugin_messages(ctx);
         // Mac: skrár úr Finder („Opna með → ReelNotes“): mappan opnast í safninu og skráin líka
         #[cfg(target_os = "macos")]
         {
