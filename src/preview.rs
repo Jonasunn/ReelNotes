@@ -57,6 +57,10 @@ pub struct Preview {
     pending_step: i32,
     /// Villa við að opna næsta myndband (sýnd í stýringunum).
     step_error: Option<String>,
+    /// Haldið áfram þar sem síðast var hætt: frá þessari sekúndu (sýnir „Frá byrjun“).
+    resumed_from: Option<f64>,
+    /// Hvenær staðan var síðast vistuð á meðan spilað var.
+    last_remember: Instant,
 }
 
 /// Myndbönd og myndir í sömu möppu og `path`, raðað eftir nafni eins og í safninu.
@@ -124,7 +128,44 @@ impl Preview {
             playlist: Vec::new(),
             pending_step: 0,
             step_error: None,
+            resumed_from: None,
+            last_remember: Instant::now(),
         })
+        .map(|mut p: Preview| {
+            // halda áfram þar sem notandinn hætti síðast að horfa
+            if !still {
+                if let Some(secs) = crate::resume::get(&p.path) {
+                    let f = (secs * p.info.fps).round() as i64;
+                    if f > 0 && f < p.last() {
+                        p.frame = f;
+                        p.clock_frame = f;
+                        p.resumed_from = Some(secs);
+                    }
+                }
+            }
+            p
+        })
+    }
+
+    /// Lengd myndbandsins í sekúndum.
+    fn duration(&self) -> f64 {
+        self.last() as f64 / self.info.fps.max(1.0)
+    }
+
+    /// Man hvar er verið að horfa (svo hægt sé að halda áfram þar næst).
+    pub fn remember(&mut self) {
+        self.last_remember = Instant::now();
+        if self.info.frames > 1 {
+            crate::resume::set(&self.path, self.frame as f64 / self.info.fps.max(1.0), self.duration());
+        }
+    }
+
+    /// Á meðan spilað er: staðan vistuð á nokkurra sekúndna fresti (ef forritið hrynur eða
+    /// tölvan slekkur á sér).
+    fn remember_now_and_then(&mut self) {
+        if self.playing && self.last_remember.elapsed().as_secs_f64() >= crate::resume::SAVE_EVERY {
+            self.remember();
+        }
     }
 
     /// Hvar þetta myndband er í möppunni (sæti, fjöldi).
@@ -229,6 +270,7 @@ impl Preview {
         p.frame = frame.clamp(0, p.last());
         p.clock_frame = p.frame;
         p.playing = playing && p.info.frames > 1;
+        p.resumed_from = None;
         p.for_review = true;
         p.want_full = true;
         Ok(p)
@@ -333,16 +375,21 @@ impl Preview {
         self.clock_frame = self.frame;
         if play {
             self.start_audio(tools, volume);
-        } else if let Some(a) = &mut self.audio {
-            a.stop();
+        } else {
+            if let Some(a) = &mut self.audio {
+                a.stop();
+            }
+            self.remember();
         }
     }
 
+    /// Stöðvar spilunina (lokað, búið eða annað myndband valið) og man hvar var hætt.
     pub fn stop(&mut self) {
         self.playing = false;
         if let Some(a) = &mut self.audio {
             a.stop();
         }
+        self.remember();
     }
 
     /// Sér spilari: myndin og stýringarnar fylla aðalgluggann. Skilar `false` þegar á að loka.
@@ -392,6 +439,7 @@ impl Preview {
         let vol = *self.vol.get_or_insert(volume);
         let volume = if self.muted { 0.0 } else { vol };
         self.poll_tracks(ctx, tools, volume);
+        self.remember_now_and_then();
         if !self.first_frame_done && self.playing {
             self.first_frame_done = true;
             self.start_audio(tools, volume);
@@ -430,6 +478,7 @@ impl Preview {
         let vol = *self.vol.get_or_insert(volume);
         let volume = if self.muted { 0.0 } else { vol };
         self.poll_tracks(ctx, tools, volume);
+        self.remember_now_and_then();
         // fyrsta skipti: hljóðið byrjar með myndinni
         if !self.first_frame_done && self.playing {
             self.first_frame_done = true;
@@ -609,18 +658,6 @@ impl Preview {
         }
     }
 
-    /// Hvar spilunin er (rammi), svo hægt sé að halda áfram þar næst.
-    pub fn position(&self) -> i64 {
-        self.frame
-    }
-
-    /// Byrjar á þessum ramma (þar sem síðast var hætt).
-    pub fn start_at(&mut self, frame: i64) {
-        self.frame = frame.clamp(0, self.last());
-        self.clock_frame = self.frame;
-        self.clock_start = Instant::now();
-    }
-
     /// Á allan skjáinn eða til baka í litla gluggann (forritið fer líka á allan skjáinn).
     fn set_full(&mut self, ctx: &egui::Context, on: bool) {
         if on == self.full {
@@ -721,6 +758,7 @@ impl Preview {
                 ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(60.0);
                 let r = ui.add(egui::Slider::new(&mut f, 0.0..=self.last().max(1) as f64).show_value(false));
                 if r.changed() {
+                    self.resumed_from = None;
                     self.frame = f.round() as i64;
                     self.clock_frame = self.frame;
                     self.clock_start = Instant::now();
@@ -733,6 +771,22 @@ impl Preview {
         ui.horizontal(|ui| {
             if still {
                 self.nav_buttons(ui);
+            }
+            // haldið áfram þar sem síðast var hætt: hægt að byrja frá upphafi í staðinn
+            if let Some(secs) = self.resumed_from {
+                let s = secs as i64;
+                let at = if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) };
+                ui.label(egui::RichText::new(crate::tf!("Haldið áfram frá {at}", "Resumed at {at}")).size(11.0).weak());
+                if ui.button(t("Frá byrjun", "From the start")).on_hover_text(t("Spila myndbandið frá upphafi", "Play the video from the beginning")).clicked() {
+                    self.resumed_from = None;
+                    self.frame = 0;
+                    self.clock_frame = 0;
+                    self.clock_start = Instant::now();
+                    if self.playing {
+                        self.start_audio(tools, volume);
+                    }
+                }
+                ui.separator();
             }
             // tungumál og texti (eins og í Rýna)
             if let Some(tr) = self.tracks.clone() {

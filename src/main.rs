@@ -17,6 +17,7 @@ mod lan;
 mod logo;
 mod player_app;
 mod select_sync;
+mod resume;
 #[cfg(target_os = "macos")]
 mod mac_open;
 mod export;
@@ -212,6 +213,10 @@ fn install_crash_log() {
 fn main() -> eframe::Result<()> {
     install_crash_log();
     let mut args = parse_args();
+    // prófanir (--screenshot) breyta ekki minni notandans um hvar var hætt að horfa
+    if args.screenshot.is_some() {
+        resume::disable();
+    }
     // Explorer/Finder → Opna með → ReelNotes: bara spilarinn (forskoðunarglugginn) opnast.
     // Klippiverkefni (.rnedit / .meditz) opnast þó í ReelNotes sjálfu.
     if let Some(p) = args.preview.take() {

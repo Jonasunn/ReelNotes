@@ -213,8 +213,6 @@ pub struct RynirApp {
     pub preview: Option<crate::preview::Preview>,
     /// Skráin sem er valin í safninu meðan klippiflipinn er opinn (einn smellur).
     pub edit_pick: Option<PathBuf>,
-    /// Hvar spilunin var í hverju myndbandi þegar forskoðunarglugganum var lokað.
-    pub preview_pos: HashMap<PathBuf, i64>,
     pub note_to: Vec<String>,
     pub approve_confirm: bool,
     pub last_scan: Instant,
@@ -469,7 +467,6 @@ impl RynirApp {
             toasts: Vec::new(),
             preview: None,
             edit_pick: None,
-            preview_pos: HashMap::new(),
             note_to: Vec::new(),
             approve_confirm: false,
             last_scan: Instant::now(),
@@ -1648,10 +1645,6 @@ impl RynirApp {
         self.preview = None; // fyrri gluggi lokast (og hljóðið hans)
         match crate::preview::Preview::open(&tools, path.to_path_buf()) {
             Ok(mut p) => {
-                // halda áfram þar sem síðast var hætt í þessu myndbandi
-                if let Some(f) = self.preview_pos.get(path) {
-                    p.start_at(*f);
-                }
                 p.pref_audio_lang = self.pref_audio_lang.clone();
                 p.pref_sub_lang = self.pref_sub_lang.clone();
                 p.load_tracks(&tools);
@@ -1712,22 +1705,14 @@ impl RynirApp {
         let (Some(tools), Some(pv)) = (self.tools.clone(), self.preview.as_mut()) else { return };
         let vol = if self.settings.muted { 0.0 } else { self.settings.volume };
         let action = pv.show(ctx, &tools, vol);
-        // ⏮ / ⏭: næsta myndband í möppunni í sama glugga (muna hvar var hætt í því fyrra)
+        // ⏮ / ⏭: næsta myndband í möppunni í sama glugga. Spilarinn man sjálfur hvar var
+        // hætt í hverju myndbandi (líka eftir að ReelNotes lokast).
         if pv.wants_step() && matches!(action, crate::preview::PreviewAction::None) {
-            if let Some((old, pos)) = pv.take_step(ctx, &tools) {
-                self.preview_pos.insert(old, pos);
-                if let Some(f) = self.preview_pos.get(&pv.path) {
-                    pv.start_at(*f);
-                }
+            if pv.take_step(ctx, &tools).is_some() {
                 let now = pv.path.clone();
                 self.follow_preview(&now);
                 return;
             }
-        }
-        // muna hvar spilunin var (ekki á öllum skjánum úr Rýna; Rýna man það sjálft)
-        if !matches!(action, crate::preview::PreviewAction::None | crate::preview::PreviewAction::BackToReview(..)) {
-            let (path, pos) = (pv.path.clone(), pv.position());
-            self.preview_pos.insert(path, pos);
         }
         self.pref_audio_lang = pv.pref_audio_lang.clone();
         self.pref_sub_lang = pv.pref_sub_lang.clone();
