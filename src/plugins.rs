@@ -842,7 +842,16 @@ impl Host {
                     }
                 };
                 if !newer(&rel.version(), &have) {
-                    notes.push(crate::tf!("{name} {have} er nýjasta útgáfan.", "{name} {have} is the newest version."));
+                    let there = rel.version();
+                    notes.push(if newer(&have, &there) {
+                        // the page has only older versions: new ones haven't been published there
+                        crate::tf!(
+                            "Engin nýrri útgáfa af {name} er á uppfærslusíðunni ({repo}); þar er nýjust {there}, þú ert með {have}. Nýjar útgáfur geta líka komið af sameiginlega svæðinu.",
+                            "No newer version of {name} is on its update page ({repo}); the newest there is {there}, you have {have}. New versions can also come from the shared server."
+                        )
+                    } else {
+                        crate::tf!("{name} {have} er nýjasta útgáfan.", "{name} {have} is the newest version.")
+                    });
                     continue;
                 }
                 match asset_for_here(&rel.assets) {
