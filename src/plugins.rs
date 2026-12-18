@@ -344,12 +344,18 @@ pub struct Host {
     shared_for: Option<String>,
     /// Nýjar útgáfur viðbóta á netinu (úr `updates` í plugin.json) og leitin að þeim.
     pub web_offers: Vec<WebOffer>,
-    web_rx: Option<Receiver<Vec<WebOffer>>>,
+    web_rx: Option<Receiver<(Vec<WebOffer>, Vec<String>)>>,
     /// Uppfærsla sem verið er að sækja (auðkenni) og niðurstaðan.
     pub downloading: Option<String>,
     dl_rx: Option<Receiver<Result<PathBuf, String>>>,
     /// Ný útgáfa flipaviðbótar bíður: hún tekur við þegar ReelNotes er endurræst.
     pub restart_needed: bool,
+    /// Leitin að uppfærslum var hafin af notandanum (þá er sagt frá niðurstöðunni) og það sem á
+    /// að segja.
+    web_manual: bool,
+    pub web_note: Option<(String, bool)>,
+    /// Myndbandsspilarar sem flipaviðbætur sýna (Host::video), geymdir milli ramma.
+    pub videos: HashMap<String, (PathBuf, crate::preview::Preview)>,
     /// Flipaviðbætur sem hafa verið hlaðnar inn (eða villan ef það tókst ekki).
     tabs: HashMap<String, Result<Box<dyn reelnotes_plugin_api::Plugin>, String>>,
 }
@@ -364,6 +370,11 @@ pub struct Bridge {
     pub plugin_dir: PathBuf,
     pub data_dir: PathBuf,
     pub requests: Vec<FromPlugin>,
+    /// Video players a plugin shows (Host::video), kept between frames, and which were drawn.
+    pub videos: HashMap<String, (PathBuf, crate::preview::Preview)>,
+    pub drawn: std::collections::HashSet<String>,
+    pub tools: Option<crate::media::Tools>,
+    pub volume: f32,
 }
 
 impl Bridge {
@@ -417,6 +428,32 @@ impl reelnotes_plugin_api::Host for Bridge {
     fn parking_lot(&self) -> *const reelnotes_plugin_api::HostParkingLot {
         &reelnotes_plugin_api::HOST_PARKING_LOT
     }
+    fn video(&mut self, ui: &mut egui::Ui, key: &str, path: &Path) {
+        let Some(tools) = self.tools.clone() else {
+            ui.label(egui::RichText::new(crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að spila myndbandið.", "ffmpeg wasn't found, so the video can't be played.")).color(crate::app::OPEN_RED));
+            return;
+        };
+        let same = self.videos.get(key).map(|(p, _)| p == path).unwrap_or(false);
+        if !same {
+            match crate::preview::Preview::open(&tools, path.to_path_buf()) {
+                Ok(mut p) => {
+                    p.standalone = true;
+                    p.load_tracks(&tools);
+                    // bíður eftir að ýtt sé á spila
+                    p.stop();
+                    self.videos.insert(key.to_string(), (path.to_path_buf(), p));
+                }
+                Err(e) => {
+                    ui.label(egui::RichText::new(e).color(crate::app::OPEN_RED));
+                    return;
+                }
+            }
+        }
+        if let Some((_, p)) = self.videos.get_mut(key) {
+            p.show_in(ui, &tools, self.volume);
+        }
+        self.drawn.insert(key.to_string());
+    }
 }
 
 /// Mappa fyrir stillingar viðbótar (helst við uppfærslur hennar og ReelNotes).
@@ -455,7 +492,7 @@ impl Default for Host {
     fn default() -> Self {
         let (tx, rx) = channel();
         apply_pending();
-        Host { web_offers: Vec::new(), web_rx: None, downloading: None, dl_rx: None, restart_needed: false, tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
+        Host { web_manual: false, web_note: None, videos: HashMap::new(), web_offers: Vec::new(), web_rx: None, downloading: None, dl_rx: None, restart_needed: false, tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
     }
 }
 
@@ -769,7 +806,8 @@ fn asset_for_here(assets: &[crate::updater::Asset]) -> Option<crate::updater::As
 impl Host {
     /// Leitar að nýjum útgáfum viðbóta á netinu (í bakgrunni), þeirra sem segja hvar þær eru
     /// gefnar út (`updates`). Kallað þegar ReelNotes leitar að eigin uppfærslum.
-    pub fn check_web(&mut self, ctx: &egui::Context) {
+    pub fn check_web(&mut self, ctx: &egui::Context, manual: bool) {
+        self.web_manual = manual;
         if self.web_rx.is_some() {
             return;
         }
@@ -779,22 +817,46 @@ impl Host {
             .filter_map(|p| p.manifest.updates.clone().filter(|r| !r.trim().is_empty()).map(|r| (p.manifest.id.clone(), p.manifest.name.clone(), p.manifest.version.clone(), r)))
             .collect();
         if list.is_empty() {
+            if manual {
+                self.web_note = Some((
+                    crate::i18n::t(
+                        "Engin uppsett viðbót segir hvar nýjar útgáfur hennar fást; þær koma þá af sameiginlega svæðinu.",
+                        "No installed plugin says where its new versions are published; they come from the shared server instead.",
+                    )
+                    .to_string(),
+                    false,
+                ));
+            }
             return;
         }
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let mut found = Vec::new();
+            let mut notes = Vec::new();
             for (id, name, have, repo) in list {
-                let Ok(rel) = crate::updater::fetch_release(&repo) else { continue };
+                let rel = match crate::updater::fetch_release(&repo) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        notes.push(crate::tf!("{name}: gat ekki leitað ({e})", "{name}: couldn't check ({e})"));
+                        continue;
+                    }
+                };
                 if !newer(&rel.version(), &have) {
+                    notes.push(crate::tf!("{name} {have} er nýjasta útgáfan.", "{name} {have} is the newest version."));
                     continue;
                 }
-                if let Some(asset) = asset_for_here(&rel.assets) {
-                    found.push(WebOffer { id, name, version: rel.version(), asset });
+                match asset_for_here(&rel.assets) {
+                    Some(asset) => found.push(WebOffer { id, name, version: rel.version(), asset }),
+                    // a newer release without a plugin file for this computer
+                    None => notes.push(crate::tf!(
+                        "{name}: útgáfa {} á netinu er ekki með viðbótarskrá fyrir þessa tölvu.",
+                        "{name}: version {} online has no plugin file for this computer.",
+                        rel.version()
+                    )),
                 }
             }
-            let _ = tx.send(found);
+            let _ = tx.send((found, notes));
             ctx.request_repaint();
         });
         self.web_rx = Some(rx);
@@ -817,7 +879,12 @@ impl Host {
 
     /// Niðurstöður leitar og niðurhals: skrá sem var sótt og á að setja upp.
     pub fn poll_web(&mut self) -> Option<Result<PathBuf, String>> {
-        if let Some(v) = self.web_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some((v, notes)) = self.web_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            if self.web_manual {
+                let mut all: Vec<String> = v.iter().map(|o| crate::tf!("Ný útgáfa: {} {} (Viðbætur › Uppfæra)", "New version: {} {} (Plugins › Update)", o.name, o.version)).collect();
+                all.extend(notes);
+                self.web_note = Some((all.join("\n"), false));
+            }
             self.web_offers = v;
             self.web_rx = None;
         }

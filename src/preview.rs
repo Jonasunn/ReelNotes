@@ -392,6 +392,40 @@ impl Preview {
         self.remember();
     }
 
+    /// Stöðvar spilunina ef verið er að spila (annars ekkert).
+    pub fn pause(&mut self) {
+        if self.playing {
+            self.stop();
+        }
+    }
+
+    /// Spilarinn inni í öðrum flötum (t.d. flipa viðbótar): myndin og stýringarnar fylla `ui`.
+    pub fn show_in(&mut self, ui: &mut egui::Ui, tools: &Tools, volume: f32) {
+        self.standalone = true;
+        let ctx = ui.ctx().clone();
+        let volume = self.tick(&ctx, tools, volume);
+        let aspect = self.info.width.max(1) as f32 / self.info.height.max(1) as f32;
+        let mut action = PreviewAction::None;
+        let mut toggle_full = false;
+        let max_h = (ui.available_height() - 66.0).max(80.0);
+        self.contents(ui, tools, volume, aspect, max_h, &mut action, &mut toggle_full);
+        if toggle_full {
+            self.set_full(&ctx, !self.full);
+        }
+        if self.full {
+            // allur skjárinn: myndin ofan á öllu
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("plugin_video_full")).order(egui::Order::Foreground).fixed_pos(screen.min).show(&ctx, |ui| {
+                ui.set_min_size(screen.size());
+                let mut tf = false;
+                self.full_view(ui, &ctx, screen, tools, volume, aspect, &mut action, &mut tf);
+                if tf || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.set_full(&ctx, false);
+                }
+            });
+        }
+    }
+
     /// Sér spilari: myndin og stýringarnar fylla aðalgluggann. Skilar `false` þegar á að loka.
     pub fn show_standalone(&mut self, ctx: &egui::Context, tools: &Tools, volume: f32) -> bool {
         self.standalone = true;

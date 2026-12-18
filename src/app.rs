@@ -560,7 +560,7 @@ impl RynirApp {
             if app.settings.auto_update_check {
                 app.updater.check(true);
                 // og nýjar útgáfur viðbóta (þeirra sem segja hvar þær eru gefnar út)
-                app.plugins.check_web(&ctx);
+                app.plugins.check_web(&ctx, false);
             }
         } else if std::env::var_os("RYNIR_TEST_UPDATES").is_some() {
             app.updater.open = true;
@@ -1734,6 +1734,10 @@ impl RynirApp {
             plugin_dir: self.plugins.get(id).map(|p| p.dir.clone()).unwrap_or_default(),
             data_dir: crate::plugins::data_dir_for(id),
             requests: Vec::new(),
+            videos: Default::default(),
+            drawn: Default::default(),
+            tools: self.tools.clone(),
+            volume: if self.settings.muted { 0.0 } else { self.settings.volume },
         }
     }
 
@@ -1742,7 +1746,16 @@ impl RynirApp {
         let Some(id) = self.plugin_tab.clone() else { return };
         let ctx = ui.ctx().clone();
         let mut bridge = self.plugin_bridge(&ctx, &id);
+        // the plugin's video players (kept between frames)
+        bridge.videos = std::mem::take(&mut self.plugins.videos);
         let res = self.plugins.with_tab(&id, &mut bridge, |p, b| p.ui(ui, b));
+        // players that weren't drawn this frame are paused
+        for (key, (_, p)) in bridge.videos.iter_mut() {
+            if !bridge.drawn.contains(key) {
+                p.pause();
+            }
+        }
+        self.plugins.videos = std::mem::take(&mut bridge.videos);
         if let Err(e) = res {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
@@ -1760,12 +1773,18 @@ impl RynirApp {
 
     /// Flipaviðbætur fá að vinna í hverjum ramma (líka á öðrum flipum).
     fn plugin_ticks(&mut self, ctx: &egui::Context) {
+        // another tab is open: the plugins' videos are paused
+        if self.main_tab != MainTab::Plugin {
+            for (_, p) in self.plugins.videos.values_mut() {
+                p.pause();
+            }
+        }
         let ids: Vec<(String, crate::plugins::Bridge)> = self.plugins.plugins.iter().filter(|p| self.plugins.tab_loaded(&p.manifest.id)).map(|p| (p.manifest.id.clone(), self.plugin_bridge(ctx, &p.manifest.id))).collect();
         if ids.is_empty() {
             return;
         }
         let mut bridges: std::collections::HashMap<String, crate::plugins::Bridge> = ids.into_iter().collect();
-        let reqs = self.plugins.tick_tabs(|id| bridges.remove(id).unwrap_or_else(|| crate::plugins::Bridge { ctx: ctx.clone(), user: String::new(), library_folder: None, selected: Vec::new(), plugin_dir: PathBuf::new(), data_dir: PathBuf::new(), requests: Vec::new() }));
+        let reqs = self.plugins.tick_tabs(|id| bridges.remove(id).unwrap_or_else(|| crate::plugins::Bridge { ctx: ctx.clone(), user: String::new(), library_folder: None, selected: Vec::new(), plugin_dir: PathBuf::new(), data_dir: PathBuf::new(), requests: Vec::new(), videos: Default::default(), drawn: Default::default(), tools: None, volume: 0.0 }));
         for r in reqs {
             self.plugin_request(ctx, "", r);
         }
@@ -1872,6 +1891,11 @@ impl RynirApp {
 
     /// Skilaboð frá viðbótum sem eru sér forrit.
     fn plugin_messages(&mut self, ctx: &egui::Context) {
+        // niðurstaða leitar að uppfærslum viðbóta sem notandinn bað um
+        if let Some((note, err)) = self.plugins.web_note.take() {
+            self.plugins.message = Some((note.clone(), err));
+            self.toast(note, err, None);
+        }
         // uppfærsla viðbótar sem var sótt: sett upp strax
         match self.plugins.poll_web() {
             Some(Ok(path)) => self.plugin_install(&path),

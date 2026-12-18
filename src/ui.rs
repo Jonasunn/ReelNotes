@@ -377,7 +377,7 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
         }
         Some(2) => {
             app.updater.check(false);
-            app.plugins.check_web(ctx);
+            app.plugins.check_web(ctx, true);
         }
         Some(3) => open = false,
         _ => {}
@@ -600,7 +600,7 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
         app.plugin_update(ctx, &o);
     }
     if check_web {
-        app.plugins.check_web(ctx);
+        app.plugins.check_web(ctx, true);
         app.plugins.message = Some((t("Leita að uppfærslum viðbóta…", "Checking for plugin updates…").to_string(), false));
     }
     if restart {
@@ -857,7 +857,7 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             }
             if ui.button(t("Leita að uppfærslum viðbóta", "Check for plugin updates")).clicked() {
                 ui.close_menu();
-                app.plugins.check_web(ctx);
+                app.plugins.check_web(ctx, true);
                 app.say(t("Leita að uppfærslum viðbóta…", "Checking for plugin updates…"));
             }
             if ui.button(t("Stjórna viðbótum…", "Manage plugins…")).clicked() {
@@ -876,7 +876,7 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.updater.open = true;
                 if !app.updater.busy() && !matches!(app.updater.stage, crate::updater::Stage::Ready(..) | crate::updater::Stage::Downloading(..)) {
                     app.updater.check(false);
-                    app.plugins.check_web(ctx);
+                    app.plugins.check_web(ctx, true);
                 }
             }
             ui.label(RichText::new(crate::tf!("ReelNotes {}", "ReelNotes {}", crate::updater::current_version())).small().color(TEXT_DIM));
