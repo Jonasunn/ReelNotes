@@ -559,6 +559,8 @@ impl RynirApp {
             crate::updater::cleanup_after_update();
             if app.settings.auto_update_check {
                 app.updater.check(true);
+                // og nýjar útgáfur viðbóta (þeirra sem segja hvar þær eru gefnar út)
+                app.plugins.check_web(&ctx);
             }
         } else if std::env::var_os("RYNIR_TEST_UPDATES").is_some() {
             app.updater.open = true;
@@ -1811,6 +1813,7 @@ impl RynirApp {
                     "{name} {version} is ready: it takes over the next time ReelNotes opens."
                 );
                 self.plugins.message = Some((text.clone(), false));
+                self.plugins.restart_needed = true;
                 self.toast(text, false, None);
             }
             Err(e) => self.plugins.message = Some((e, true)),
@@ -1844,8 +1847,37 @@ impl RynirApp {
         }
     }
 
+    /// Endurræsir ReelNotes (t.d. svo ný útgáfa viðbótar taki við): nýtt eintak opnast eftir
+    /// að þetta hefur lokað (og vistað).
+    pub fn restart(&mut self, ctx: &egui::Context) {
+        if let Ok(exe) = std::env::current_exe() {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("cmd").creation_flags(0x0800_0000).raw_arg(format!("/C \"ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"\"", exe.display())).spawn();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::process::Command::new("sh").arg("-c").arg(format!("sleep 2; \"{}\" >/dev/null 2>&1 &", exe.display())).spawn();
+            }
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// „Uppfæra“: sækir nýju útgáfuna; hún er sett upp um leið og hún er komin.
+    pub fn plugin_update(&mut self, ctx: &egui::Context, offer: &crate::plugins::WebOffer) {
+        self.say(crate::tf!("Sæki {} {}…", "Downloading {} {}…", offer.name, offer.version));
+        self.plugins.download(offer, ctx);
+    }
+
     /// Skilaboð frá viðbótum sem eru sér forrit.
     fn plugin_messages(&mut self, ctx: &egui::Context) {
+        // uppfærsla viðbótar sem var sótt: sett upp strax
+        match self.plugins.poll_web() {
+            Some(Ok(path)) => self.plugin_install(&path),
+            Some(Err(e)) => self.toast(crate::tf!("Gat ekki sótt uppfærslu viðbótar: {e}", "Couldn't download the plugin update: {e}"), true, None),
+            None => {}
+        }
         for (id, msg) in self.plugins.poll() {
             let name = self.plugins.get(&id).map(|p| p.manifest.name.clone()).unwrap_or(id);
             self.plugin_request(ctx, &name, msg);

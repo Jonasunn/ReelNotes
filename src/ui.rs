@@ -375,7 +375,10 @@ fn ui_updates(app: &mut RynirApp, ctx: &egui::Context) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
-        Some(2) => app.updater.check(false),
+        Some(2) => {
+            app.updater.check(false);
+            app.plugins.check_web(ctx);
+        }
         Some(3) => open = false,
         _ => {}
     }
@@ -465,6 +468,10 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
     let mut do_remove: Option<String> = None;
     let mut do_install: Option<std::path::PathBuf> = None;
     let mut rescan = false;
+    let mut do_update: Option<crate::plugins::WebOffer> = None;
+    let mut check_web = false;
+    let mut restart = false;
+    let web = app.plugins.web_updates();
     let shared_root = app.shared_root();
     egui::Window::new(t("Viðbætur", "Plugins"))
         .open(&mut open)
@@ -474,8 +481,8 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
             ui.label(RichText::new(t(
-                "Viðbætur bæta við ReelNotes. Hver viðbót er sér forrit sem opnast úr ReelNotes og getur tekið við skrám úr safninu. Settu aðeins upp viðbætur sem þú treystir.",
-                "Plugins add to ReelNotes. Each plugin is a separate program that opens from ReelNotes and can take files from the library. Only install plugins you trust.",
+                "Viðbætur bæta við ReelNotes, t.d. eigin flipa, og geta tekið við skrám úr safninu. Settu aðeins upp viðbætur sem þú treystir.",
+                "Plugins add to ReelNotes, for example their own tab, and can take files from the library. Only install plugins you trust.",
             )).small().color(TEXT_DIM));
             ui.add_space(8.0);
             ui.label(RichText::new(t("Uppsettar", "Installed")).strong());
@@ -500,6 +507,14 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
                             }
                             if ui.button(t("Opna", "Open")).clicked() {
                                 do_show = Some(m.id.clone());
+                            }
+                            // ný útgáfa á netinu: einn smellur sækir og setur upp
+                            if let Some(o) = web.iter().find(|o| o.id == m.id) {
+                                let downloading = app.plugins.downloading.as_deref() == Some(m.id.as_str());
+                                let label = if downloading { t("Sæki…", "Downloading…").to_string() } else { tf!("Uppfæra í {}", "Update to {}", o.version) };
+                                if ui.add_enabled(app.plugins.downloading.is_none(), egui::Button::new(RichText::new(label).color(ACCENT))).clicked() {
+                                    do_update = Some(o.clone());
+                                }
                             }
                         });
                     });
@@ -567,12 +582,30 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                if ui.button(t("Leita að uppfærslum", "Check for updates")).on_hover_text(t("Nýjar útgáfur viðbótanna á netinu", "New versions of the plugins online")).clicked() {
+                    check_web = true;
+                }
+                if app.plugins.restart_needed && ui.button(RichText::new(t("Endurræsa ReelNotes (klárar uppfærslu)", "Restart ReelNotes (finishes the update)")).color(ACCENT)).clicked() {
+                    restart = true;
+                }
+            });
             if let Some((msg, err)) = &app.plugins.message {
                 ui.add_space(4.0);
                 ui.label(RichText::new(msg.clone()).small().color(if *err { OPEN_RED } else { DONE }));
             }
         });
     app.plugins.open = open;
+    if let Some(o) = do_update {
+        app.plugin_update(ctx, &o);
+    }
+    if check_web {
+        app.plugins.check_web(ctx);
+        app.plugins.message = Some((t("Leita að uppfærslum viðbóta…", "Checking for plugin updates…").to_string(), false));
+    }
+    if restart {
+        app.restart(ctx);
+    }
     if let Some(id) = do_show {
         app.plugin_show(ctx, &id);
     }
@@ -803,8 +836,29 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                     app.plugin_install(file);
                 }
             }
-            if !installed.is_empty() || !offers.is_empty() {
+            // nýjar útgáfur á netinu: einn smellur sækir og setur upp
+            let web = app.plugins.web_updates();
+            let busy = app.plugins.downloading.is_some();
+            for o in &web {
+                let label = if app.plugins.downloading.as_deref() == Some(o.id.as_str()) { tf!("Sæki {} {}…", "Downloading {} {}…", o.name, o.version) } else { tf!("Uppfæra {} í {}", "Update {} to {}", o.name, o.version) };
+                if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                    ui.close_menu();
+                    app.plugin_update(ctx, o);
+                }
+            }
+            if app.plugins.restart_needed {
+                if ui.button(RichText::new(t("Endurræsa ReelNotes (klárar uppfærslu)", "Restart ReelNotes (finishes the update)")).color(ACCENT)).clicked() {
+                    ui.close_menu();
+                    app.restart(ctx);
+                }
+            }
+            if !installed.is_empty() || !offers.is_empty() || !web.is_empty() || app.plugins.restart_needed {
                 ui.separator();
+            }
+            if ui.button(t("Leita að uppfærslum viðbóta", "Check for plugin updates")).clicked() {
+                ui.close_menu();
+                app.plugins.check_web(ctx);
+                app.say(t("Leita að uppfærslum viðbóta…", "Checking for plugin updates…"));
             }
             if ui.button(t("Stjórna viðbótum…", "Manage plugins…")).clicked() {
                 ui.close_menu();
@@ -822,6 +876,7 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 app.updater.open = true;
                 if !app.updater.busy() && !matches!(app.updater.stage, crate::updater::Stage::Ready(..) | crate::updater::Stage::Downloading(..)) {
                     app.updater.check(false);
+                    app.plugins.check_web(ctx);
                 }
             }
             ui.label(RichText::new(crate::tf!("ReelNotes {}", "ReelNotes {}", crate::updater::current_version())).small().color(TEXT_DIM));

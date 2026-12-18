@@ -60,7 +60,100 @@ pub trait Host {
     fn plugin_dir(&self) -> PathBuf;
     /// A folder for the plugin's own settings and caches (kept through updates).
     fn data_dir(&self) -> PathBuf;
+    /// ReelNotes' parking lot: the plugin's copy of parking_lot_core must forward to it (see
+    /// [`HostParkingLot`]), or a thread can wait forever for a lock and the program freezes.
+    fn parking_lot(&self) -> *const HostParkingLot;
 }
+
+// ---------------------------------------------------------------------------------------------
+// One parking lot for the whole program.
+//
+// egui's locks (parking_lot) put a thread that must wait in a table of parked threads, and an
+// unlock wakes it from that table. ReelNotes and a plugin library each have their own copy of
+// that code, and so their own table: a thread parked through one copy is never woken by an
+// unlock through the other, and the program freezes. ReelNotes therefore hands its parking lot
+// to the plugin (`Host::parking_lot`), and the plugin's copy of parking_lot_core forwards every
+// park and unpark to it (BrightIdea: vendor/parking_lot_core, `set_host`).
+// ---------------------------------------------------------------------------------------------
+
+/// ReelNotes' parking lot as plain functions. UnparkResult travels as
+/// `[unparked, requeued, have_more (0/1), be_fair (0/1)]`, ParkResult as `(0, token)` unparked /
+/// `(1, 0)` invalid / `(2, 0)` timed out, RequeueOp and FilterOp as their position in the enum.
+#[repr(C)]
+#[allow(clippy::type_complexity)]
+pub struct HostParkingLot {
+    pub park: unsafe fn(usize, &mut dyn FnMut() -> bool, &mut dyn FnMut(), &mut dyn FnMut(usize, bool), usize, Option<std::time::Instant>) -> (u8, usize),
+    pub unpark_one: unsafe fn(usize, &mut dyn FnMut([usize; 4]) -> usize) -> [usize; 4],
+    pub unpark_all: unsafe fn(usize, usize) -> usize,
+    pub unpark_requeue: unsafe fn(usize, usize, &mut dyn FnMut() -> u8, &mut dyn FnMut(u8, [usize; 4]) -> usize) -> [usize; 4],
+    pub unpark_filter: unsafe fn(usize, &mut dyn FnMut(usize) -> u8, &mut dyn FnMut([usize; 4]) -> usize) -> [usize; 4],
+}
+
+mod host_lot {
+    use parking_lot_core as plc;
+
+    fn raw(r: plc::UnparkResult) -> [usize; 4] {
+        [r.unparked_threads, r.requeued_threads, r.have_more_threads as usize, r.be_fair as usize]
+    }
+
+    fn requeue(op: u8) -> plc::RequeueOp {
+        match op {
+            1 => plc::RequeueOp::UnparkOneRequeueRest,
+            2 => plc::RequeueOp::RequeueAll,
+            3 => plc::RequeueOp::UnparkOne,
+            4 => plc::RequeueOp::RequeueOne,
+            _ => plc::RequeueOp::Abort,
+        }
+    }
+
+    fn requeue_num(op: plc::RequeueOp) -> u8 {
+        match op {
+            plc::RequeueOp::Abort => 0,
+            plc::RequeueOp::UnparkOneRequeueRest => 1,
+            plc::RequeueOp::RequeueAll => 2,
+            plc::RequeueOp::UnparkOne => 3,
+            plc::RequeueOp::RequeueOne => 4,
+        }
+    }
+
+    pub unsafe fn park(key: usize, validate: &mut dyn FnMut() -> bool, before_sleep: &mut dyn FnMut(), timed_out: &mut dyn FnMut(usize, bool), token: usize, timeout: Option<std::time::Instant>) -> (u8, usize) {
+        match plc::park(key, validate, before_sleep, timed_out, plc::ParkToken(token), timeout) {
+            plc::ParkResult::Unparked(t) => (0, t.0),
+            plc::ParkResult::Invalid => (1, 0),
+            plc::ParkResult::TimedOut => (2, 0),
+        }
+    }
+
+    pub unsafe fn unpark_one(key: usize, callback: &mut dyn FnMut([usize; 4]) -> usize) -> [usize; 4] {
+        raw(plc::unpark_one(key, |r| plc::UnparkToken(callback(raw(r)))))
+    }
+
+    pub unsafe fn unpark_all(key: usize, token: usize) -> usize {
+        plc::unpark_all(key, plc::UnparkToken(token))
+    }
+
+    pub unsafe fn unpark_requeue(from: usize, to: usize, validate: &mut dyn FnMut() -> u8, callback: &mut dyn FnMut(u8, [usize; 4]) -> usize) -> [usize; 4] {
+        raw(plc::unpark_requeue(from, to, || requeue(validate()), |op, r| plc::UnparkToken(callback(requeue_num(op), raw(r)))))
+    }
+
+    pub unsafe fn unpark_filter(key: usize, filter: &mut dyn FnMut(usize) -> u8, callback: &mut dyn FnMut([usize; 4]) -> usize) -> [usize; 4] {
+        let f = |t: plc::ParkToken| match filter(t.0) {
+            0 => plc::FilterOp::Unpark,
+            1 => plc::FilterOp::Skip,
+            _ => plc::FilterOp::Stop,
+        };
+        raw(plc::unpark_filter(key, f, |r| plc::UnparkToken(callback(raw(r)))))
+    }
+}
+
+/// ReelNotes' own parking lot (what `Host::parking_lot` returns in ReelNotes).
+pub static HOST_PARKING_LOT: HostParkingLot = HostParkingLot {
+    park: host_lot::park,
+    unpark_one: host_lot::unpark_one,
+    unpark_all: host_lot::unpark_all,
+    unpark_requeue: host_lot::unpark_requeue,
+    unpark_filter: host_lot::unpark_filter,
+};
 
 /// A tab plugin.
 pub trait Plugin {

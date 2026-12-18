@@ -88,6 +88,10 @@ pub struct Manifest {
     pub library: RunSpec,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Opin GitHub-geymsla ("eigandi/heiti") þar sem nýjar útgáfur viðbótarinnar eru gefnar út
+    /// (.rnplugin-skrár í útgáfum): ReelNotes býðst til að uppfæra hana með einum smelli.
+    #[serde(default)]
+    pub updates: Option<String>,
     /// Sýna viðbótina sem flipa við hlið Rýna / Klippa.
     #[serde(default)]
     pub tab: bool,
@@ -338,6 +342,14 @@ pub struct Host {
     pub message: Option<(String, bool)>,
     /// Sameiginlega mappan lesin (einu sinni við ræsingu, svo þegar beðið er um það).
     shared_for: Option<String>,
+    /// Nýjar útgáfur viðbóta á netinu (úr `updates` í plugin.json) og leitin að þeim.
+    pub web_offers: Vec<WebOffer>,
+    web_rx: Option<Receiver<Vec<WebOffer>>>,
+    /// Uppfærsla sem verið er að sækja (auðkenni) og niðurstaðan.
+    pub downloading: Option<String>,
+    dl_rx: Option<Receiver<Result<PathBuf, String>>>,
+    /// Ný útgáfa flipaviðbótar bíður: hún tekur við þegar ReelNotes er endurræst.
+    pub restart_needed: bool,
     /// Flipaviðbætur sem hafa verið hlaðnar inn (eða villan ef það tókst ekki).
     tabs: HashMap<String, Result<Box<dyn reelnotes_plugin_api::Plugin>, String>>,
 }
@@ -402,6 +414,9 @@ impl reelnotes_plugin_api::Host for Bridge {
     fn data_dir(&self) -> PathBuf {
         self.data_dir.clone()
     }
+    fn parking_lot(&self) -> *const reelnotes_plugin_api::HostParkingLot {
+        &reelnotes_plugin_api::HOST_PARKING_LOT
+    }
 }
 
 /// Mappa fyrir stillingar viðbótar (helst við uppfærslur hennar og ReelNotes).
@@ -440,7 +455,7 @@ impl Default for Host {
     fn default() -> Self {
         let (tx, rx) = channel();
         apply_pending();
-        Host { tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
+        Host { web_offers: Vec::new(), web_rx: None, downloading: None, dl_rx: None, restart_needed: false, tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
     }
 }
 
@@ -726,5 +741,100 @@ mod tests {
         assert!(read_package(&package(&dir, &escape)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(newer("1.0.10", "1.0.9") && !newer("1.0.4", "1.0.4"));
+    }
+}
+
+/// Ný útgáfa uppsettrar viðbótar á netinu.
+#[derive(Clone, Debug)]
+pub struct WebOffer {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub asset: crate::updater::Asset,
+}
+
+/// Pakkinn fyrir þessa tölvu í útgáfu viðbótar (…-windows.rnplugin / …-mac.rnplugin).
+fn asset_for_here(assets: &[crate::updater::Asset]) -> Option<crate::updater::Asset> {
+    let os = if cfg!(windows) { "-windows" } else if cfg!(target_os = "macos") { "-mac" } else { "-linux" };
+    let ext = format!(".{EXT}");
+    assets
+        .iter()
+        .find(|a| {
+            let n = a.name.to_lowercase();
+            n.ends_with(&ext) && n.contains(os)
+        })
+        .cloned()
+}
+
+impl Host {
+    /// Leitar að nýjum útgáfum viðbóta á netinu (í bakgrunni), þeirra sem segja hvar þær eru
+    /// gefnar út (`updates`). Kallað þegar ReelNotes leitar að eigin uppfærslum.
+    pub fn check_web(&mut self, ctx: &egui::Context) {
+        if self.web_rx.is_some() {
+            return;
+        }
+        let list: Vec<(String, String, String, String)> = self
+            .plugins
+            .iter()
+            .filter_map(|p| p.manifest.updates.clone().filter(|r| !r.trim().is_empty()).map(|r| (p.manifest.id.clone(), p.manifest.name.clone(), p.manifest.version.clone(), r)))
+            .collect();
+        if list.is_empty() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut found = Vec::new();
+            for (id, name, have, repo) in list {
+                let Ok(rel) = crate::updater::fetch_release(&repo) else { continue };
+                if !newer(&rel.version(), &have) {
+                    continue;
+                }
+                if let Some(asset) = asset_for_here(&rel.assets) {
+                    found.push(WebOffer { id, name, version: rel.version(), asset });
+                }
+            }
+            let _ = tx.send(found);
+            ctx.request_repaint();
+        });
+        self.web_rx = Some(rx);
+    }
+
+    /// Sækir uppfærslu (í bakgrunni); `poll_web` skilar skránni þegar hún er komin.
+    pub fn download(&mut self, offer: &WebOffer, ctx: &egui::Context) {
+        if self.dl_rx.is_some() {
+            return;
+        }
+        self.downloading = Some(offer.id.clone());
+        let (tx, rx) = channel();
+        let (asset, ctx) = (offer.asset.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::updater::download_asset(&asset));
+            ctx.request_repaint();
+        });
+        self.dl_rx = Some(rx);
+    }
+
+    /// Niðurstöður leitar og niðurhals: skrá sem var sótt og á að setja upp.
+    pub fn poll_web(&mut self) -> Option<Result<PathBuf, String>> {
+        if let Some(v) = self.web_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.web_offers = v;
+            self.web_rx = None;
+        }
+        let got = self.dl_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if got.is_some() {
+            self.dl_rx = None;
+            self.downloading = None;
+        }
+        got
+    }
+
+    /// Uppfærslur á netinu sem eru nýrri en það sem er uppsett.
+    pub fn web_updates(&self) -> Vec<WebOffer> {
+        self.web_offers
+            .iter()
+            .filter(|o| self.get(&o.id).map(|p| newer(&o.version, &p.manifest.version)).unwrap_or(false))
+            .cloned()
+            .collect()
     }
 }

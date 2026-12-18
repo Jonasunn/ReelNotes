@@ -223,7 +223,12 @@ impl Updater {
 }
 
 fn fetch_latest() -> Result<Release, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    fetch_release(REPO)
+}
+
+/// The newest release of a public GitHub repository (also for plugins' updates).
+pub fn fetch_release(repo: &str) -> Result<Release, String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let out = curl()
         .args(["-sSL", "--fail", "--max-time", "20", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: ReelNotes-updater"])
         .arg(&url)
@@ -234,6 +239,12 @@ fn fetch_latest() -> Result<Release, String> {
         return Err(crate::tf!("Gat ekki leitað að uppfærslum. Er nettenging? {err}", "Couldn't check for updates. Is there an internet connection? {err}"));
     }
     serde_json::from_slice::<Release>(&out.stdout).map_err(|e| e.to_string())
+}
+
+/// Downloads a release file (a plugin update) into the temp folder.
+pub fn download_asset(a: &Asset) -> Result<PathBuf, String> {
+    let (tx, _rx) = channel();
+    download_to(a, &tx)
 }
 
 fn download_to(a: &Asset, tx: &Sender<Msg>) -> Result<PathBuf, String> {

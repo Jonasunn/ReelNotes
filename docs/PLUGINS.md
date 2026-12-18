@@ -44,6 +44,12 @@ files.
   plugins that need a newer format.
 - `actions[].extensions`: which files a right-click action is offered for; empty means every
   file.
+- `updates` (optional): a public GitHub repository (`"owner/name"`) whose releases carry the
+  plugin's packages, named `…-windows.rnplugin` and `…-mac.rnplugin`. When ReelNotes checks for
+  its own updates (at start when that is turned on, *Help › Check for updates*, or *Plugins ›
+  Check for plugin updates*) it looks there too and offers *Update <plugin> to <version>* under
+  **Plugins**: one click downloads and installs it (a tab plugin in use takes over after
+  *Restart ReelNotes*).
 
 ## Installing and sharing
 
@@ -94,6 +100,15 @@ with its own before using it and shows a message instead of loading a plugin bui
 version. Build the plugin against the `plugin-api` of the ReelNotes version it is for. A panic
 inside the plugin is caught on the plugin's side and switches the plugin off; ReelNotes keeps
 running.
+
+**One parking lot.** egui's locks (`parking_lot`) keep a table of threads waiting for a lock, and
+the plugin library has its own copy of that code. A thread that waits through one copy is never
+woken by an unlock through the other, so ReelNotes would freeze now and then. A tab plugin must
+therefore replace `parking_lot_core` with a copy that forwards to ReelNotes' table: patch it
+(`[patch.crates-io] parking_lot_core = { path = … }`) with parking_lot_core 0.9.12 plus a
+`set_host(*const HostParkingLot)` that sends `park` / `unpark_*` to the functions in
+`Host::parking_lot()` (see `HostParkingLot` in plugin-api for the layout), and call it first
+thing in `create`.
 
 ## Program plugins
 

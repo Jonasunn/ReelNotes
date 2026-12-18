@@ -35,9 +35,13 @@ fn main() {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
+    // the shared code itself (the Plugin and Host traits): a change there must not pass for the same
+    let code = std::fs::read_to_string(std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("src").join("lib.rs")).unwrap_or_default();
+    let code: String = code.chars().filter(|c| *c != '\r').collect();
     let api = std::env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_default();
-    let fp = format!("api={api};{version};target={target};debug_assertions={debug};pins={:016x}", fnv(&pins));
+    let fp = format!("api={api};{version};target={target};debug_assertions={debug};pins={:016x};code={:016x}", fnv(&pins), fnv(&code));
     println!("cargo:rustc-env=RN_PLUGIN_FINGERPRINT={fp}");
     println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=build.rs");
 }
