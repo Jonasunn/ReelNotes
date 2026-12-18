@@ -88,7 +88,7 @@ reelnotes_plugin_api::export_plugin!(create);
 selected files, the files being dragged from the library (`dragged_files`, `take_dragged_files`
 when they are dropped on the plugin), and lets it open a file in Review, show a file in the
 library, show a notice, and find its own folder (`plugin_dir`) and a folder for its settings
-(`data_dir`, kept through updates). `tick` is called every frame, also while another tab is
+(`data_dir`, kept through updates), and show a video with ReelNotes' player at a time its own timeline chooses (`video_frame`: the picture and sound, no controls). `tick` is called every frame, also while another tab is
 open; `save` when ReelNotes closes. While the plugin's tab is open, its keys and files dropped
 from Explorer/Finder are its own (ReelNotes keeps only the library's keys).
 

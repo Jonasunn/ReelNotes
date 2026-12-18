@@ -60,10 +60,11 @@ pub trait Host {
     fn plugin_dir(&self) -> PathBuf;
     /// A folder for the plugin's own settings and caches (kept through updates).
     fn data_dir(&self) -> PathBuf;
-    /// Plays a video file with ReelNotes' own player (picture, sound, time and volume) in the
-    /// space left in `ui`. `key` keeps the player between frames (one per place it is shown);
-    /// a player that isn't drawn in a frame is paused.
-    fn video(&mut self, ui: &mut egui::Ui, key: &str, path: &Path);
+    /// Shows a video file with ReelNotes' own player in `rect`, at `time` seconds from its start,
+    /// playing (with sound) while `playing` is true: the plugin's own timeline drives it, so there
+    /// are no controls. `key` keeps the player between frames (one per place it is shown); a player
+    /// that isn't drawn in a frame is paused. Returns the video's length in seconds once known.
+    fn video_frame(&mut self, ui: &mut egui::Ui, key: &str, path: &Path, rect: egui::Rect, time: f64, playing: bool) -> Option<f64>;
     /// ReelNotes' parking lot: the plugin's copy of parking_lot_core must forward to it (see
     /// [`HostParkingLot`]), or a thread can wait forever for a lock and the program freezes.
     fn parking_lot(&self) -> *const HostParkingLot;

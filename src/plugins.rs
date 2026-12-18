@@ -428,10 +428,10 @@ impl reelnotes_plugin_api::Host for Bridge {
     fn parking_lot(&self) -> *const reelnotes_plugin_api::HostParkingLot {
         &reelnotes_plugin_api::HOST_PARKING_LOT
     }
-    fn video(&mut self, ui: &mut egui::Ui, key: &str, path: &Path) {
+    fn video_frame(&mut self, ui: &mut egui::Ui, key: &str, path: &Path, rect: egui::Rect, time: f64, playing: bool) -> Option<f64> {
         let Some(tools) = self.tools.clone() else {
-            ui.label(egui::RichText::new(crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að spila myndbandið.", "ffmpeg wasn't found, so the video can't be played.")).color(crate::app::OPEN_RED));
-            return;
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, crate::i18n::t("ffmpeg fannst ekki, svo ekki er hægt að spila myndbandið.", "ffmpeg wasn't found, so the video can't be played."), egui::FontId::proportional(13.0), crate::app::OPEN_RED);
+            return None;
         };
         let same = self.videos.get(key).map(|(p, _)| p == path).unwrap_or(false);
         if !same {
@@ -444,15 +444,14 @@ impl reelnotes_plugin_api::Host for Bridge {
                     self.videos.insert(key.to_string(), (path.to_path_buf(), p));
                 }
                 Err(e) => {
-                    ui.label(egui::RichText::new(e).color(crate::app::OPEN_RED));
-                    return;
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::proportional(13.0), crate::app::OPEN_RED);
+                    return None;
                 }
             }
         }
-        if let Some((_, p)) = self.videos.get_mut(key) {
-            p.show_in(ui, &tools, self.volume);
-        }
         self.drawn.insert(key.to_string());
+        let volume = self.volume;
+        self.videos.get_mut(key).map(|(_, p)| p.show_frame(ui, rect, &tools, volume, time, playing))
     }
 }
 

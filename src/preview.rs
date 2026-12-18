@@ -399,6 +399,41 @@ impl Preview {
         }
     }
 
+    /// Myndin ein í `rect`, stýrt utan frá (tímalína viðbótar): á `time` sekúndum, spilar (með
+    /// hljóði) á meðan `playing`. Hoppar á réttan stað ef tímalínan var færð eða myndin hefur
+    /// dregist aftur úr. Skilar lengd myndbandsins í sekúndum.
+    pub fn show_frame(&mut self, ui: &mut egui::Ui, rect: egui::Rect, tools: &Tools, volume: f32, time: f64, playing: bool) -> f64 {
+        let fps = self.info.fps.max(1.0);
+        let target = ((time.max(0.0) * fps).round() as i64).clamp(0, self.last());
+        if playing {
+            if !self.playing {
+                self.frame = target;
+                self.set_playing(true, tools, volume);
+            } else if (self.frame - target).abs() as f64 > fps * 0.35 {
+                // the timeline was moved (or the picture fell behind): pick up from there
+                self.frame = target;
+                self.clock_frame = target;
+                self.clock_start = Instant::now();
+                self.start_audio(tools, volume);
+            }
+        } else {
+            if self.playing {
+                self.stop();
+            }
+            self.frame = target;
+        }
+        // (the first frame starts the sound when playing; see tick)
+        self.first_frame_done = true;
+        let ctx = ui.ctx().clone();
+        let _ = self.tick(&ctx, tools, volume);
+        let aspect = self.info.width.max(1) as f32 / self.info.height.max(1) as f32;
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+        let fit = (rect.width() / aspect).min(rect.height());
+        let pic = egui::Rect::from_center_size(rect.center(), egui::vec2(fit * aspect, fit));
+        self.draw_picture(ui, pic);
+        (self.info.frames.max(1) as f64) / fps
+    }
+
     /// Spilarinn inni í öðrum flötum (t.d. flipa viðbótar): myndin og stýringarnar fylla `ui`.
     pub fn show_in(&mut self, ui: &mut egui::Ui, tools: &Tools, volume: f32) {
         self.standalone = true;
