@@ -473,6 +473,8 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
     let mut restart = false;
     let web = app.plugins.web_updates();
     let shared_root = app.shared_root();
+    let mut do_offer: Option<Option<String>> = None;
+    let people = app.ping_candidates();
     egui::Window::new(t("Viðbætur", "Plugins"))
         .open(&mut open)
         .collapsible(false)
@@ -543,6 +545,9 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
                 for (file, m, update) in offers {
                     ui.horizontal(|ui| {
                         ui.label(format!("🔌 {} {}", m.name, m.version));
+                        if crate::plugins::is_personal(&file) {
+                            ui.label(RichText::new(t("(boðin þér)", "(offered to you)")).small().color(ACCENT));
+                        }
                         let label = if update { t("Uppfæra", "Update") } else { t("Setja upp", "Install") };
                         if ui.button(label).clicked() {
                             do_install = Some(file.clone());
@@ -557,29 +562,51 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
                         do_install = Some(f);
                     }
                 }
-                if let Some(root) = &shared_root {
-                    if ui
-                        .button(t("Bjóða öllum…", "Offer to everyone…"))
-                        .on_hover_text(t(
-                            "Afrita viðbótarskrá á sameiginlega svæðið: allir á vinnustaðnum sjá hana hér og geta sett hana upp.",
-                            "Copy a plugin file to the shared server: everyone at work sees it here and can install it.",
-                        ))
-                        .clicked()
-                    {
-                        if let Some(f) = rfd::FileDialog::new().set_title(t("Veldu viðbót til að bjóða öllum", "Choose a plugin to offer everyone")).add_filter("ReelNotes plugin", &[crate::plugins::EXT]).pick_file() {
-                            let dir = crate::plugins::shared_dir(root);
-                            let res = crate::plugins::read_package(&f).and_then(|m| {
-                                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                                std::fs::copy(&f, dir.join(format!("{}.{}", m.id, crate::plugins::EXT))).map_err(|e| e.to_string())?;
-                                Ok(m)
-                            });
-                            app.plugins.message = Some(match res {
-                                Ok(m) => (tf!("{} {} er nú í boði fyrir alla.", "{} {} is now offered to everyone.", m.name, m.version), false),
-                                Err(e) => (e, true),
-                            });
-                            rescan = true;
+                if shared_root.is_some() {
+                    // bjóða öllum eða einum ákveðnum (@nafn)
+                    let resp = ui.menu_button(t("Bjóða…", "Offer…"), |ui| {
+                        ui.set_min_width(220.0);
+                        if ui
+                            .button(t("Öllum á vinnustaðnum", "Everyone at work"))
+                            .on_hover_text(t("Allir sjá viðbótina hér og geta sett hana upp.", "Everyone sees the plugin here and can install it."))
+                            .clicked()
+                        {
+                            do_offer = Some(None);
+                            ui.close_menu();
                         }
-                    }
+                        let names = people.clone();
+                        if !names.is_empty() {
+                            ui.separator();
+                            ui.label(RichText::new(t("Bara einum:", "Just one person:")).small().color(TEXT_DIM));
+                            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                for n in &names {
+                                    if ui.button(format!("@{n}")).clicked() {
+                                        do_offer = Some(Some(n.clone()));
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        }
+                        ui.separator();
+                        let id = egui::Id::new("plugin-offer-name");
+                        let mut other: String = ui.ctx().data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
+                        ui.horizontal(|ui| {
+                            ui.label("@");
+                            let r = ui.add(egui::TextEdit::singleline(&mut other).desired_width(130.0).hint_text(t("annað nafn", "another name")));
+                            let go = ui.add_enabled(!other.trim().is_empty(), egui::Button::new(t("Bjóða", "Offer"))).clicked()
+                                || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !other.trim().is_empty());
+                            if go {
+                                do_offer = Some(Some(other.trim().to_string()));
+                                other.clear();
+                                ui.close_menu();
+                            }
+                        });
+                        ui.ctx().data_mut(|d| d.insert_temp(id, other));
+                    });
+                    resp.response.on_hover_text(t(
+                        "Afrita viðbótarskrá á sameiginlega svæðið, fyrir alla eða bara einn.",
+                        "Copy a plugin file to the shared server, for everyone or just one person.",
+                    ));
                 }
             });
             ui.horizontal(|ui| {
@@ -620,8 +647,25 @@ fn ui_plugins(app: &mut RynirApp, ctx: &egui::Context) {
     if let Some(f) = do_install {
         app.plugin_install(&f);
     }
+    if let (Some(to), Some(root)) = (do_offer, &shared_root) {
+        let title = match &to {
+            Some(n) => tf!("Veldu viðbót til að bjóða {}", "Choose a plugin to offer {}", n),
+            None => t("Veldu viðbót til að bjóða öllum", "Choose a plugin to offer everyone").to_string(),
+        };
+        if let Some(f) = rfd::FileDialog::new().set_title(title).add_filter("ReelNotes plugin", &[crate::plugins::EXT]).pick_file() {
+            app.plugins.message = Some(match crate::plugins::offer(root, &f, to.as_deref()) {
+                Ok(m) => match &to {
+                    Some(n) => (tf!("{} {} er nú í boði fyrir @{}.", "{} {} is now offered to @{}.", m.name, m.version, n), false),
+                    None => (tf!("{} {} er nú í boði fyrir alla.", "{} {} is now offered to everyone.", m.name, m.version), false),
+                },
+                Err(e) => (e, true),
+            });
+            rescan = true;
+        }
+    }
     if rescan {
-        app.plugins.scan_shared_bg(shared_root, ctx);
+        let me = app.settings.user_name.clone();
+        app.plugins.scan_shared_bg(shared_root, &me, ctx);
     }
 }
 
@@ -831,7 +875,10 @@ fn ui_menu(app: &mut RynirApp, ui: &mut egui::Ui, ctx: &egui::Context) {
             let offers = app.plugins.offers();
             for (file, m, update) in &offers {
                 let label = if *update { tf!("Uppfæra {} í {}", "Update {} to {}", m.name, m.version) } else { tf!("Setja upp {} {}", "Install {} {}", m.name, m.version) };
-                if ui.button(label).on_hover_text(t("Í boði á sameiginlega svæðinu", "Offered on the shared server")).clicked() {
+                let personal = crate::plugins::is_personal(file);
+                let label = if personal { format!("{label} {}", t("(boðin þér)", "(offered to you)")) } else { label };
+                let hover = if personal { t("Boðin þér á sameiginlega svæðinu", "Offered to you on the shared server") } else { t("Í boði á sameiginlega svæðinu", "Offered on the shared server") };
+                if ui.button(label).on_hover_text(hover).clicked() {
                     ui.close_menu();
                     app.plugin_install(file);
                 }

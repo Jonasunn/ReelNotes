@@ -647,6 +647,13 @@ impl RynirApp {
                 app.open_compress_dialog(&p, &ctx);
             }
         }
+        // `--show-plugins`: glugginn Viðbætur opinn, með því sem er í boði á sameiginlega svæðinu
+        if args.show_plugins {
+            app.plugins.open = true;
+            if let Some(root) = app.shared_root() {
+                app.plugins.shared = crate::plugins::scan_shared(&root, &app.settings.user_name);
+            }
+        }
         // `--plugin-tab <id>`: opnar flipa viðbótarinnar strax
         if let Some(id) = args.plugin_tab.as_deref() {
             if app.plugins.get(id).is_some() {
@@ -1891,6 +1898,10 @@ impl RynirApp {
 
     /// Skilaboð frá viðbótum sem eru sér forrit.
     fn plugin_messages(&mut self, ctx: &egui::Context) {
+        // viðbætur í boði á sameiginlega svæðinu (sagt frá einu sinni við ræsingu)
+        if let Some(note) = self.plugins.offers_note.take() {
+            self.toast(note, false, None);
+        }
         // niðurstaða leitar að uppfærslum viðbóta sem notandinn bað um
         if let Some((note, err)) = self.plugins.web_note.take() {
             self.plugins.message = Some((note.clone(), err));
@@ -3375,7 +3386,8 @@ impl eframe::App for RynirApp {
         // Viðbætur: sameiginlega mappan lesin einu sinni (viðbætur í boði) og skilaboð afgreidd
         if self.screenshot.is_none() {
             let root = self.shared_root();
-            self.plugins.scan_shared_once(root, ctx);
+            let me = self.settings.user_name.clone();
+            self.plugins.scan_shared_once(root, &me, ctx);
         }
         self.plugin_messages(ctx);
         // Mac: skrár úr Finder („Opna með → ReelNotes“): mappan opnast í safninu og skráin líka

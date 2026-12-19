@@ -113,8 +113,8 @@ internet is down. The interface is in **Icelandic** and **English**.
   (like the 2.5 MB web banner) still uses the processor's two-pass encoding.
 - **Plugins:** add their own tab inside ReelNotes, next to Review and Edit, with the library on
   the left, and actions in the library's right-click menu. Install one with *Plugins → Manage plugins →
-  Install from file*, or put it in the shared folder (*Offer to everyone*) so everyone at work
-  can install it and its updates with one click. A plugin can be closed source; see
+  Install from file*, or put it in the shared folder (*Offer… › Everyone at work*, or *@name* for one
+  person) so they can install it and its updates with one click. A plugin can be closed source; see
   [docs/PLUGINS.md](docs/PLUGINS.md) for how to make one.
 - **Quiet updates:** *Help → Check for updates* downloads the new version from GitHub, installs it
   in the background without any installer windows or questions, keeps all settings, and

@@ -56,7 +56,11 @@ files.
 - *Plugins › Manage plugins… › Install from file…* installs a package.
 - Packages in `<shared folder>/_ReelNotes/plugins/` are offered to everyone who uses that
   shared folder: they appear under the **Plugins** menu as *Install* or *Update* (when newer
-  than the installed one). *Offer to everyone…* copies a package there.
+  than the installed one). *Offer… › Everyone at work* copies a package there.
+- *Offer… › @name* offers a package to one person only: it is copied to
+  `<shared folder>/_ReelNotes/plugins/for/<name>/` and appears, marked *(offered to you)*,
+  only in the ReelNotes of the user with that name. When the same plugin is offered both
+  ways, the newest version is shown.
 - Only install plugins you trust: a plugin runs with your permissions.
 
 ## Tab plugins

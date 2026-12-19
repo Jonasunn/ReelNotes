@@ -225,19 +225,57 @@ pub fn read_package(file: &Path) -> Result<Manifest, String> {
     Ok(m)
 }
 
-/// Viðbætur í sameiginlegu möppunni (pakkinn og lýsing hans).
-pub fn scan_shared(shared_root: &Path) -> Vec<(PathBuf, Manifest)> {
-    let mut v: Vec<(PathBuf, Manifest)> = std::fs::read_dir(shared_dir(shared_root))
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case(EXT)).unwrap_or(false))
-                .filter_map(|p| read_package(&p).ok().map(|m| (p, m)))
-                .collect()
-        })
-        .unwrap_or_default();
+/// Viðbætur sem boðnar eru einum (`<sameiginleg mappa>/_ReelNotes/plugins/for/<nafn>/`).
+pub fn personal_dir(shared_root: &Path, name: &str) -> PathBuf {
+    shared_dir(shared_root).join("for").join(crate::review::sanitize(name).to_lowercase())
+}
+
+/// Var þessi pakki boðinn mér einum (en ekki öllum)?
+pub fn is_personal(package: &Path) -> bool {
+    package.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).map(|n| n == "for").unwrap_or(false)
+}
+
+/// Býður viðbót: öllum á vinnustaðnum (`to` = None) eða einum (nafn hans). Pakkinn er afritaður
+/// á sameiginlega svæðið; þaðan býðst hann í Viðbætur hjá þeim sem hann er ætlaður.
+pub fn offer(shared_root: &Path, package: &Path, to: Option<&str>) -> Result<Manifest, String> {
+    let m = read_package(package)?;
+    let dir = match to {
+        Some(name) if !name.trim().is_empty() => personal_dir(shared_root, name.trim()),
+        _ => shared_dir(shared_root),
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::copy(package, dir.join(format!("{}.{}", m.id, EXT))).map_err(|e| e.to_string())?;
+    Ok(m)
+}
+
+/// Viðbætur í sameiginlegu möppunni (pakkinn og lýsing hans): þær sem eru boðnar öllum, og
+/// þær sem eru boðnar mér (`me`) einum.
+pub fn scan_shared(shared_root: &Path, me: &str) -> Vec<(PathBuf, Manifest)> {
+    let packages_in = |dir: PathBuf| -> Vec<(PathBuf, Manifest)> {
+        std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case(EXT)).unwrap_or(false))
+                    .filter_map(|p| read_package(&p).ok().map(|m| (p, m)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut v = packages_in(shared_dir(shared_root));
+    if !me.trim().is_empty() {
+        v.extend(packages_in(personal_dir(shared_root, me)));
+    }
     // sama viðbótin oftar en einu sinni: nýjasta útgáfan
-    v.sort_by(|a, b| a.1.id.cmp(&b.1.id).then_with(|| if newer(&a.1.version, &b.1.version) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }));
+    v.sort_by(|a, b| a.1.id.cmp(&b.1.id).then_with(|| {
+        if newer(&a.1.version, &b.1.version) {
+            std::cmp::Ordering::Less
+        } else if newer(&b.1.version, &a.1.version) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    }));
     v.dedup_by(|b, a| a.1.id == b.1.id);
     v
 }
@@ -342,6 +380,9 @@ pub struct Host {
     pub message: Option<(String, bool)>,
     /// Sameiginlega mappan lesin (einu sinni við ræsingu, svo þegar beðið er um það).
     shared_for: Option<String>,
+    /// Segja frá viðbótum í boði þegar sameiginlega mappan hefur verið lesin fyrst, og textinn.
+    tell_offers: bool,
+    pub offers_note: Option<String>,
     /// Nýjar útgáfur viðbóta á netinu (úr `updates` í plugin.json) og leitin að þeim.
     pub web_offers: Vec<WebOffer>,
     web_rx: Option<Receiver<(Vec<WebOffer>, Vec<String>)>>,
@@ -491,7 +532,7 @@ impl Default for Host {
     fn default() -> Self {
         let (tx, rx) = channel();
         apply_pending();
-        Host { web_manual: false, web_note: None, videos: HashMap::new(), web_offers: Vec::new(), web_rx: None, downloading: None, dl_rx: None, restart_needed: false, tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None }
+        Host { web_manual: false, web_note: None, videos: HashMap::new(), web_offers: Vec::new(), web_rx: None, downloading: None, dl_rx: None, restart_needed: false, tabs: HashMap::new(), plugins: scan_installed(), shared: Vec::new(), shared_rx: None, running: HashMap::new(), tx, rx, open: false, message: None, shared_for: None, tell_offers: false, offers_note: None }
     }
 }
 
@@ -502,24 +543,26 @@ impl Host {
 
     /// Les sameiginlegu möppuna ef það hefur ekki verið gert fyrir þessa möppu (við ræsingu
     /// og þegar önnur sameiginleg mappa er valin).
-    pub fn scan_shared_once(&mut self, shared_root: Option<PathBuf>, ctx: &egui::Context) {
-        let key = shared_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    pub fn scan_shared_once(&mut self, shared_root: Option<PathBuf>, me: &str, ctx: &egui::Context) {
+        let key = format!("{}|{me}", shared_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
         if self.shared_for.as_deref() != Some(key.as_str()) {
+            // the first look at the shared folder: say what is offered (once)
+            self.tell_offers = self.shared_for.is_none();
             self.shared_for = Some(key);
-            self.scan_shared_bg(shared_root, ctx);
+            self.scan_shared_bg(shared_root, me, ctx);
         }
     }
 
     /// Les sameiginlegu möppuna í bakgrunni (netdrif geta verið hæg).
-    pub fn scan_shared_bg(&mut self, shared_root: Option<PathBuf>, ctx: &egui::Context) {
+    pub fn scan_shared_bg(&mut self, shared_root: Option<PathBuf>, me: &str, ctx: &egui::Context) {
         let Some(root) = shared_root else {
             self.shared.clear();
             return;
         };
         let (tx, rx) = channel();
-        let ctx = ctx.clone();
+        let (ctx, me) = (ctx.clone(), me.to_string());
         std::thread::spawn(move || {
-            let _ = tx.send(scan_shared(&root));
+            let _ = tx.send(scan_shared(&root, &me));
             ctx.request_repaint();
         });
         self.shared_rx = Some(rx);
@@ -715,6 +758,24 @@ impl Host {
         if let Some(v) = self.shared_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.shared = v;
             self.shared_rx = None;
+            // at start: tell about plugins offered (to everyone, or to me) that aren't installed
+            if std::mem::take(&mut self.tell_offers) {
+                let lines: Vec<String> = self
+                    .offers()
+                    .iter()
+                    .map(|(p, m, update)| {
+                        let whom = if is_personal(p) { crate::i18n::t(" (boðin þér)", " (offered to you)") } else { "" };
+                        if *update {
+                            crate::tf!("Ný útgáfa í boði: {} {}{whom}", "New version offered: {} {}{whom}", m.name, m.version)
+                        } else {
+                            crate::tf!("Viðbót í boði: {} {}{whom}", "Plugin offered: {} {}{whom}", m.name, m.version)
+                        }
+                    })
+                    .collect();
+                if !lines.is_empty() {
+                    self.offers_note = Some(crate::tf!("{} – Viðbætur", "{} – Plugins", lines.join("; ")));
+                }
+            }
         }
         let mut out = Vec::new();
         while let Ok((id, line)) = self.rx.try_recv() {
@@ -777,6 +838,32 @@ mod tests {
         assert!(read_package(&package(&dir, &escape)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(newer("1.0.10", "1.0.9") && !newer("1.0.4", "1.0.4"));
+    }
+
+    #[test]
+    fn offers_to_everyone_or_one_person() {
+        let base = std::env::temp_dir().join(format!("reelnotes-offer-{}", std::process::id()));
+        let (src, root) = (base.join("src"), base.join("shared"));
+        std::fs::create_dir_all(&src).unwrap();
+        let man = |id: &str, v: &str| format!(r#"{{"id":"{id}","name":"{id}","version":"{v}","run":{{"windows":"bin/prufa.exe","macos":"bin/prufa","linux":"bin/prufa"}}}}"#);
+        // öllum: allir sjá
+        offer(&root, &package(&src, &man("alla", "1.0.0")), None).unwrap();
+        // bara Önnu: Anna sér, Jón ekki
+        let p = offer(&root, &package(&src, &man("einka", "2.0.0")), Some("Anna Jóns")).unwrap();
+        assert_eq!(p.id, "einka");
+        let anna = scan_shared(&root, "anna jóns");
+        let jon = scan_shared(&root, "Jón");
+        assert_eq!(anna.len(), 2);
+        assert_eq!(jon.len(), 1);
+        assert!(anna.iter().any(|(f, m)| m.id == "einka" && is_personal(f)));
+        assert!(jon.iter().all(|(f, _)| !is_personal(f)));
+        // sama viðbót boðin öllum (eldri) og mér (nýrri): sú nýjasta ein birtist
+        offer(&root, &package(&src, &man("einka", "1.5.0")), None).unwrap();
+        let anna = scan_shared(&root, "Anna Jóns");
+        let e: Vec<_> = anna.iter().filter(|(_, m)| m.id == "einka").collect();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].1.version, "2.0.0");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

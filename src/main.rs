@@ -60,6 +60,8 @@ pub struct Args {
     pub overwrite: bool,
     /// `--show-compress`: opna gluggann „Þjappa myndbandi“ fyrir `--open` myndbandið.
     pub show_compress: bool,
+    /// `--show-plugins`: opna gluggann „Viðbætur“ (með því sem er í boði á sameiginlega svæðinu).
+    pub show_plugins: bool,
     /// `--edit <myndband>` (má endurtaka): opnar klippiflipann með þessum klippum.
     pub edit: Vec<PathBuf>,
     /// `--render <út.mp4>` með `--edit`: setur klippurnar saman án glugga.
@@ -93,6 +95,7 @@ fn parse_args() -> Args {
         out: None,
         overwrite: false,
         show_compress: false,
+        show_plugins: false,
         edit: Vec::new(),
         render: None,
         project: None,
@@ -123,6 +126,7 @@ fn parse_args() -> Args {
             "--out" => args.out = it.next().map(PathBuf::from),
             "--overwrite" => args.overwrite = true,
             "--show-compress" => args.show_compress = true,
+            "--show-plugins" => args.show_plugins = true,
             "--edit" => {
                 if let Some(p) = it.next() {
                     args.edit.push(PathBuf::from(p));
