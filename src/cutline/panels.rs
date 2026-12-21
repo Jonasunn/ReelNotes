@@ -1472,16 +1472,7 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
                     ui.label(RichText::new(p.to_string_lossy()).size(11.0));
                     let p = p.clone();
                     if ui.button(tt("Show in folder")).clicked() {
-                        #[cfg(windows)]
-                        {
-                            let _ = std::process::Command::new("explorer").arg(format!("/select,{}", p.to_string_lossy())).spawn();
-                        }
-                        #[cfg(not(windows))]
-                        {
-                            if let Some(d) = p.parent() {
-                                let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(d).spawn();
-                            }
-                        }
+                        crate::media::reveal_in_system(&p);
                     }
                 }
                 Some(Err(e)) => {

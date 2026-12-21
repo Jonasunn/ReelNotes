@@ -108,16 +108,75 @@ impl Tools {
     }
 }
 
+/// A path the way Explorer understands it: `\\?\UNC\server\share` becomes `\\server\share`,
+/// `\\?\C:\…` becomes `C:\…` and forward slashes become backslashes. Explorer doesn't open
+/// network paths in the `\\?\` form (which `canonicalize` gives) or with forward slashes
+/// (`//server/share`); it opens Documents instead.
+pub fn explorer_path(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s
+    };
+    // a drive on its own ("Z:") means that drive's current folder; its root is "Z:\"
+    if s.len() == 2 && s.ends_with(':') {
+        format!("{s}\\")
+    } else {
+        s
+    }
+}
+
+/// Opens the folder of `path` in Explorer with the file selected (SHOpenFolderAndSelectItems).
+#[cfg(windows)]
+unsafe fn shell_select(path: &str) -> windows::core::Result<()> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+    let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+    let result = if pidl.is_null() {
+        Err(windows::core::Error::from_win32())
+    } else {
+        // the item's own full ID and no list: its folder opens with it selected
+        let r = SHOpenFolderAndSelectItems(pidl, None, 0);
+        ILFree(Some(pidl as *const _));
+        r
+    };
+    if inited {
+        CoUninitialize();
+    }
+    result
+}
+
+#[cfg(test)]
+mod explorer_tests {
+    use super::*;
+
+    #[test]
+    fn network_and_long_paths_become_plain_windows_paths() {
+        assert_eq!(explorer_path(Path::new(r"\\?\UNC\server\share\Verk\a.mp4")), r"\\server\share\Verk\a.mp4");
+        assert_eq!(explorer_path(Path::new("//server/share/Verk/a b.mp4")), r"\\server\share\Verk\a b.mp4");
+        assert_eq!(explorer_path(Path::new(r"\\?\C:\Myndir\a.mp4")), r"C:\Myndir\a.mp4");
+        assert_eq!(explorer_path(Path::new(r"Z:")), r"Z:\");
+        assert_eq!(explorer_path(Path::new(r"Z:\Verk")), r"Z:\Verk");
+    }
+}
+
 /// Opnar skrá í sjálfgefnu forriti (vafra fyrir HTML) á Windows, Mac og Linux.
 pub fn open_in_system(path: &Path) {
-    let prog = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = Command::new(prog).arg(path).spawn();
+    #[cfg(windows)]
+    {
+        let _ = Command::new("explorer").arg(explorer_path(path)).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let prog = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = Command::new(prog).arg(path).spawn();
+    }
 }
 
 /// Sýnir skrá eða möppu í Explorer (Windows) eða Finder (Mac).
@@ -130,7 +189,14 @@ pub fn reveal_in_system(path: &Path) {
     {
         use std::os::windows::process::CommandExt;
         // Explorer vill gæsalappir utan um slóðina en ekki utan um „/select,“.
-        let _ = Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+        // Windows' own "open the folder and select the file" (works on network drives and
+        // paths Explorer's command line gets wrong); the command line if that fails.
+        let shown = explorer_path(path);
+        std::thread::spawn(move || {
+            if unsafe { shell_select(&shown) }.is_err() {
+                let _ = Command::new("explorer").raw_arg(format!("/select,\"{shown}\"")).spawn();
+            }
+        });
     }
     #[cfg(not(windows))]
     {
