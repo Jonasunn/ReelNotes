@@ -17,9 +17,39 @@ pub struct ExportSettings {
     pub resolution: u32,
     pub fps: u32,
     pub hevc: bool,
-    pub mov: bool,
+    /// What file comes out: a video (mp4, mov) or only the sound (mp3, wav).
+    pub container: Container,
     /// 0 lower, 1 recommended, 2 higher
     pub quality: u8,
+}
+
+/// The exported file's kind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Container {
+    Mp4,
+    Mov,
+    /// Only the sound, as mp3 (320 kbit/s).
+    Mp3,
+    /// Only the sound, as wav (16-bit PCM).
+    Wav,
+}
+
+impl Container {
+    pub const ALL: [Container; 4] = [Container::Mp4, Container::Mov, Container::Mp3, Container::Wav];
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            Container::Mp4 => "mp4",
+            Container::Mov => "mov",
+            Container::Mp3 => "mp3",
+            Container::Wav => "wav",
+        }
+    }
+
+    /// Only the sound is written (no picture).
+    pub fn audio_only(self) -> bool {
+        matches!(self, Container::Mp3 | Container::Wav)
+    }
 }
 
 pub enum ExportMsg {
@@ -113,16 +143,20 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     }
     let (cw, ch) = output_size(p, s.resolution);
     let fps = s.fps;
+    // mp3 / wav: only the sound is made; the pictures aren't read or drawn at all
+    let audio_only = s.container.audio_only();
     let tmp = std::env::temp_dir().join(format!("cutline_export_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let mut args: Vec<String> = vec!["-v".into(), "error".into(), "-y".into()];
     // Skjákortið (ef kveikt er á því í Stillingum): les myndböndin og kóðar útkomuna.
-    let gpu = crate::hw::active(&ff);
+    let gpu = if audio_only { None } else { crate::hw::active(&ff) };
     let hwaccel: Vec<String> = if gpu.is_some() { vec!["-hwaccel".into(), "auto".into()] } else { vec![] };
     let mut graph: Vec<String> = vec![];
     let mut n_in = 0usize;
     let bg = p.background;
-    graph.push(format!("color=c=0x{:02x}{:02x}{:02x}:s={cw}x{ch}:r={fps}:d={total:.3}[base0]", bg[0], bg[1], bg[2]));
+    if !audio_only {
+        graph.push(format!("color=c=0x{:02x}{:02x}{:02x}:s={cw}x{ch}:r={fps}:d={total:.3}[base0]", bg[0], bg[1], bg[2]));
+    }
     let mut cur = "base0".to_string();
     let mut layer = 0usize;
     let mut audio_labels: Vec<String> = vec![];
@@ -136,6 +170,10 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     for kind in order {
         for track in p.tracks.iter().filter(|t| t.kind == kind) {
             for (ci, c) in track.clips.iter().enumerate() {
+                // sound only: just the videos (their sound) on these tracks
+                if audio_only && !matches!(c.content, Content::Media { .. }) {
+                    continue;
+                }
                 let next_dissolve = track.clips.get(ci + 1).and_then(|n| n.transition_in).filter(|t| t.kind == TransitionKind::Dissolve && kind == TrackKind::Main);
                 let next_black = track.clips.get(ci + 1).and_then(|n| n.transition_in).filter(|t| t.kind == TransitionKind::BlackFade && kind == TrackKind::Main);
                 // ---- picture input
@@ -159,10 +197,13 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                         };
                         match m.kind {
                             MediaKind::Audio => continue,
+                            MediaKind::Image if audio_only => continue,
                             MediaKind::Image => {
                                 args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string(), "-t".into(), format!("{:.3}", c.dur + 1.0), "-i".into(), path.to_string_lossy().into()]);
                                 chain.push("setpts=PTS-STARTPTS".into());
                             }
+                            // a still frame has no sound
+                            MediaKind::Video if audio_only && c.freeze.is_some() => continue,
                             MediaKind::Video => {
                                 if let Some(f) = c.freeze {
                                     args.extend(["-ss".into(), format!("{f:.3}"), "-t".into(), "1".into(), "-i".into(), path.to_string_lossy().into()]);
@@ -215,6 +256,11 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
                         ph = img.h as f32 * c.tf.scale * c.tf.sy;
                     }
                     Content::Effect { .. } => continue,
+                }
+                if audio_only {
+                    // the video's sound is taken above; no picture is made
+                    n_in += 1;
+                    continue;
                 }
                 if track.hidden {
                     n_in += 1;
@@ -292,7 +338,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
         }
     }
     // effects on the whole picture
-    for track in p.tracks.iter().filter(|t| t.kind == TrackKind::Effect && !t.hidden) {
+    for track in p.tracks.iter().filter(|t| t.kind == TrackKind::Effect && !t.hidden && !audio_only) {
         for c in &track.clips {
             if let Content::Effect { kind, intensity } = c.content {
                 let k = intensity / 100.0;
@@ -309,7 +355,9 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
             }
         }
     }
-    graph.push(format!("[{cur}]format=yuv420p[vout]"));
+    if !audio_only {
+        graph.push(format!("[{cur}]format=yuv420p[vout]"));
+    }
     // separate sound clips
     for track in p.tracks.iter().filter(|t| t.kind == TrackKind::Audio && !t.muted) {
         for c in &track.clips {
@@ -333,7 +381,10 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     let script = tmp.join("graph.txt");
     std::fs::write(&script, graph.join(";\n")).map_err(|e| e.to_string())?;
     args.extend([crate::cutline::media::filter_file_option(&ff).into(), "graph.txt".into()]);
-    args.extend(["-map".into(), "[vout]".into(), "-map".into(), "[aout]".into()]);
+    if !audio_only {
+        args.extend(["-map".into(), "[vout]".into()]);
+    }
+    args.extend(["-map".into(), "[aout]".into()]);
     let crf = match (s.quality, s.hevc) {
         (0, false) => 26,
         (1, false) => 21,
@@ -350,14 +401,24 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
     };
     sw_codec.extend(["-preset".into(), "medium".into(), "-crf".into(), crf.to_string(), "-pix_fmt".into(), "yuv420p".into()]);
     let codec_at = args.len();
-    match gpu {
-        Some(g) => args.extend(crate::hw::video_args(g, s.hevc, Some(crf))),
-        None => args.extend(sw_codec.iter().cloned()),
+    if !audio_only {
+        match gpu {
+            Some(g) => args.extend(crate::hw::video_args(g, s.hevc, Some(crf))),
+            None => args.extend(sw_codec.iter().cloned()),
+        }
     }
     let codec_end = args.len();
-    args.extend(["-r".into(), fps.to_string()]);
-    args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-t".into(), format!("{total:.3}")]);
-    let ext = if s.mov { "mov" } else { "mp4" };
+    if !audio_only {
+        args.extend(["-r".into(), fps.to_string()]);
+    }
+    let audio_codec: [&str; 4] = match s.container {
+        Container::Mp3 => ["-c:a", "libmp3lame", "-b:a", "320k"],
+        Container::Wav => ["-c:a", "pcm_s16le", "-ar", "48000"],
+        _ => ["-c:a", "aac", "-b:a", "192k"],
+    };
+    args.extend(audio_codec.iter().map(|a| a.to_string()));
+    args.extend(["-t".into(), format!("{total:.3}")]);
+    let ext = s.container.ext();
     let _ = std::fs::create_dir_all(&s.folder);
     let mut out = s.folder.join(format!("{}.{ext}", sanitize(&s.name)));
     let mut n = 1;
@@ -365,7 +426,7 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
         out = s.folder.join(format!("{} ({n}).{ext}", sanitize(&s.name)));
         n += 1;
     }
-    if !s.mov {
+    if s.container == Container::Mp4 {
         args.extend(["-movflags".into(), "+faststart".into()]);
     }
     args.extend(["-progress".into(), "pipe:1".into(), "-nostats".into()]);
@@ -440,6 +501,55 @@ pub fn start(p: &Project, s: &ExportSettings) -> Result<Receiver<ExportMsg>, Str
 fn sanitize(s: &str) -> String {
     let t: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
     if t.trim().is_empty() { "video".into() } else { t.trim().to_string() }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    /// shots/speech/speech.mp4 (if there, and ffmpeg is found) exported as mp3, wav and mp4.
+    #[test]
+    fn sound_only_and_video_exports() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let src = root.join("shots").join("speech").join("speech.mp4");
+        // the ffmpeg that ships with the Windows build, when it's there
+        let bundled = root.join("dist").join("ReelNotes-Windows");
+        if bundled.join("ffmpeg.exe").is_file() {
+            crate::cutline::media::set_tools(bundled.join("ffmpeg.exe"), bundled.join("ffprobe.exe"));
+        }
+        if !src.is_file() || tool("ffmpeg").is_none() {
+            return;
+        }
+        let mut m = crate::cutline::media::probe(&src, 1).expect("probe");
+        m.id = 1;
+        let mut p = Project::new("prufa");
+        let dur = m.duration.min(3.0);
+        p.media.push(m);
+        let main = p.tracks.iter_mut().find(|t| t.kind == TrackKind::Main).expect("main track");
+        main.clips.push(Clip::new(2, 0.0, dur, Content::Media { media: 1 }));
+        p.next_id = 10;
+        let folder = std::env::temp_dir().join(format!("reelnotes-export-{}", std::process::id()));
+        for (c, magic) in [(Container::Mp3, &b""[..]), (Container::Wav, &b"RIFF"[..]), (Container::Mp4, &b""[..])] {
+            let s = ExportSettings { name: format!("prufa-{}", c.ext()), folder: folder.clone(), resolution: 480, fps: 25, hevc: false, container: c, quality: 1 };
+            let rx = start(&p, &s).expect("start");
+            let out = loop {
+                match rx.recv().expect("an answer") {
+                    ExportMsg::Done(f) => break f,
+                    ExportMsg::Failed(e) => panic!("{} failed: {e}", c.ext()),
+                    ExportMsg::Progress(_) => {}
+                }
+            };
+            assert_eq!(out.extension().and_then(|e| e.to_str()), Some(c.ext()));
+            let bytes = std::fs::read(&out).unwrap();
+            assert!(bytes.len() > 1000, "{} is too small", c.ext());
+            assert!(bytes.starts_with(magic));
+            if c == Container::Mp3 {
+                // an ID3 tag or an MPEG frame
+                assert!(bytes.starts_with(b"ID3") || (bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }
 
 #[cfg(test)]

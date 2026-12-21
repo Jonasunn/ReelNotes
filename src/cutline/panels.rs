@@ -1395,41 +1395,56 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
                         }
                     });
                     ui.end_row();
-                    ui.label(RichText::new(tt("Resolution")).color(theme::TEXT_DIM));
-                    if let Some([w, h]) = custom_size {
-                        ui.label(crate::tf!("{w} × {h} px (eigin stærð)", "{w} × {h} px (custom size)"));
-                    } else {
-                        egui::ComboBox::from_id_salt("res").selected_text(res_name(s.resolution)).show_ui(ui, |ui| {
-                            for r in [480, 720, 1080, 1440, 2160] {
-                                ui.selectable_value(&mut s.resolution, r, res_name(r));
+                    // mp4 / mov: a video; mp3 / wav: only the sound of the timeline
+                    ui.label(RichText::new(tt("Format")).color(theme::TEXT_DIM));
+                    ui.horizontal(|ui| {
+                        for c in crate::cutline::export::Container::ALL {
+                            let r = ui.selectable_value(&mut s.container, c, c.ext());
+                            if c.audio_only() {
+                                r.on_hover_text(crate::i18n::t("Bara hljóðið af tímalínunni, engin mynd", "Only the timeline's sound, no picture"));
                             }
-                        });
-                    }
+                        }
+                    });
+                    ui.end_row();
+                    // the picture settings don't apply to a sound file
+                    let video = !s.container.audio_only();
+                    ui.label(RichText::new(tt("Resolution")).color(theme::TEXT_DIM));
+                    ui.add_enabled_ui(video, |ui| {
+                        if let Some([w, h]) = custom_size {
+                            ui.label(crate::tf!("{w} × {h} px (eigin stærð)", "{w} × {h} px (custom size)"));
+                        } else {
+                            egui::ComboBox::from_id_salt("res").selected_text(res_name(s.resolution)).show_ui(ui, |ui| {
+                                for r in [480, 720, 1080, 1440, 2160] {
+                                    ui.selectable_value(&mut s.resolution, r, res_name(r));
+                                }
+                            });
+                        }
+                    });
                     ui.end_row();
                     ui.label(RichText::new(tt("Bit rate")).color(theme::TEXT_DIM));
-                    egui::ComboBox::from_id_salt("q").selected_text(tt(["Lower", "Recommended", "Higher"][s.quality as usize])).show_ui(ui, |ui| {
-                        for (i, n) in [tt("Lower"), tt("Recommended"), tt("Higher")].iter().enumerate() {
-                            ui.selectable_value(&mut s.quality, i as u8, *n);
-                        }
+                    ui.add_enabled_ui(video, |ui| {
+                        egui::ComboBox::from_id_salt("q").selected_text(tt(["Lower", "Recommended", "Higher"][s.quality as usize])).show_ui(ui, |ui| {
+                            for (i, n) in [tt("Lower"), tt("Recommended"), tt("Higher")].iter().enumerate() {
+                                ui.selectable_value(&mut s.quality, i as u8, *n);
+                            }
+                        });
                     });
                     ui.end_row();
                     ui.label(RichText::new(tt("Codec")).color(theme::TEXT_DIM));
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut s.hevc, false, tt("H.264"));
-                        ui.selectable_value(&mut s.hevc, true, tt("HEVC"));
-                    });
-                    ui.end_row();
-                    ui.label(RichText::new(tt("Format")).color(theme::TEXT_DIM));
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut s.mov, false, "mp4");
-                        ui.selectable_value(&mut s.mov, true, "mov");
+                    ui.add_enabled_ui(video, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut s.hevc, false, tt("H.264"));
+                            ui.selectable_value(&mut s.hevc, true, tt("HEVC"));
+                        });
                     });
                     ui.end_row();
                     ui.label(RichText::new(tt("Frame rate")).color(theme::TEXT_DIM));
-                    egui::ComboBox::from_id_salt("fps").selected_text(format!("{}fps", s.fps)).show_ui(ui, |ui| {
-                        for f in [24, 25, 30, 50, 60] {
-                            ui.selectable_value(&mut s.fps, f, format!("{f}fps"));
-                        }
+                    ui.add_enabled_ui(video, |ui| {
+                        egui::ComboBox::from_id_salt("fps").selected_text(format!("{}fps", s.fps)).show_ui(ui, |ui| {
+                            for f in [24, 25, 30, 50, 60] {
+                                ui.selectable_value(&mut s.fps, f, format!("{f}fps"));
+                            }
+                        });
                     });
                     ui.end_row();
                 });
@@ -1439,7 +1454,11 @@ pub fn export_window(app: &mut App, ctx: &egui::Context) {
             crate::hw::ui_toggle(ui, crate::cutline::media::tool("ffmpeg").as_deref());
             ui.add_space(4.0);
             let (w, h) = crate::cutline::export::output_size(&app.project, app.export.settings.resolution);
-            ui.label(RichText::new(format!("{w}×{h} · {}", timecode(app.project.duration()))).size(11.0).color(theme::TEXT_FAINT));
+            let summary = match app.export.settings.container {
+                c if c.audio_only() => format!("{} · {}", c.ext(), timecode(app.project.duration())),
+                _ => format!("{w}×{h} · {}", timecode(app.project.duration())),
+            };
+            ui.label(RichText::new(summary).size(11.0).color(theme::TEXT_FAINT));
             if !app.ffmpeg_ok {
                 ui.label(RichText::new(tt("FFmpeg isn't installed on this computer, so videos can't be written.")).color(theme::DANGER));
             }

@@ -130,6 +130,13 @@ pub fn extract(zipfile: &Path, dest: &Path) -> Result<usize, String> {
         }
         let mut w = BufWriter::new(File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?);
         std::io::copy(&mut entry, &mut w).map_err(|e| format!("{}: {e}", out.display()))?;
+        drop(w);
+        // Mac/Linux: programs in the zip stay programs (e.g. a plugin's helper)
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode().filter(|m| m & 0o111 != 0) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(mode & 0o777));
+        }
         count += 1;
     }
     Ok(count)

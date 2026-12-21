@@ -292,7 +292,7 @@ impl App {
             audio: AudioEngine::new(),
             export: ExportUi {
                 open: false,
-                settings: ExportSettings { name: tt("Untitled project").into(), folder: videos, resolution: 1080, fps: 30, hevc: false, mov: false, quality: 1 },
+                settings: ExportSettings { name: tt("Untitled project").into(), folder: videos, resolution: 1080, fps: 30, hevc: false, container: crate::cutline::export::Container::Mp4, quality: 1 },
                 running: None,
                 progress: 0.0,
                 result: None,
@@ -1240,6 +1240,12 @@ impl App {
                 self.export.settings.folder = dir.clone();
                 self.export.settings.name = "export-test".into();
                 self.export.settings.resolution = 480;
+                // RYNIR_TEST_EXPORT_FORMAT=mp3|wav|mov: that kind of file instead of mp4
+                if let Some(f) = std::env::var("RYNIR_TEST_EXPORT_FORMAT").ok() {
+                    if let Some(c) = crate::cutline::export::Container::ALL.into_iter().find(|c| c.ext() == f) {
+                        self.export.settings.container = c;
+                    }
+                }
                 match crate::cutline::export::start(&self.project, &self.export.settings) {
                     Ok(rx) => self.export.running = Some(rx),
                     Err(e) => self.export.result = Some(Err(e)),
@@ -1254,6 +1260,10 @@ impl App {
                 if std::fs::read_to_string(&f).ok().as_deref() != Some(line.as_str()) {
                     let _ = std::fs::create_dir_all(&dir);
                     let _ = std::fs::write(f, line);
+                    // RYNIR_TEST_EXPORT_QUIT: close the program once the outcome is written
+                    if std::env::var_os("RYNIR_TEST_EXPORT_QUIT").is_some() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 }
             }
         }
