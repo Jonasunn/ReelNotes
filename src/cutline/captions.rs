@@ -14,12 +14,19 @@ const WHISPER_ZIP_URL: &str = "https://github.com/ggml-org/whisper.cpp/releases/
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
 /// (label, file, size in bytes) for each quality.
-pub const MODELS: [(&str, &str, u64); 4] = [
+pub const MODELS: [(&str, &str, u64); 5] = [
     ("Fast (150 MB)", "ggml-base.bin", 147_951_465),
     ("Good (490 MB)", "ggml-small.bin", 487_601_967),
     ("Best (1.5 GB)", "ggml-medium.bin", 1_533_763_059),
     ("Icelandic – best (1.1 GB)", "ggml-is-large-q5_0.bin", 1_080_732_108),
+    ("Large v3 turbo (870 MB)", "ggml-large-v3-turbo-q8_0.bin", 874_188_075),
 ];
+
+/// Whisper large-v3-turbo (OpenAI, MIT), 8-bit for whisper.cpp: many languages, Icelandic
+/// too; each word gets its time from the sound (DTW) and voice detection finds the speech.
+/// The default.
+pub const TURBO: usize = 4;
+pub const TURBO_SHA256: &str = "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1";
 
 /// The Icelandic model: Whisper large trained further on ~1,000 hours of Icelandic speech by
 /// Language and Voice Lab, Reykjavík University (CC BY 4.0), converted for whisper.cpp
@@ -43,6 +50,16 @@ pub const VAD_SIZE: u64 = 885_098;
 /// Icelandic: in longer chunks of real speech (pauses, music, several people) the model often
 /// stops halfway and drops the rest of the chunk; with 6 s almost everything is heard.
 pub const CHUNK_MAX_S: f64 = 6.0;
+/// large-v3-turbo is surer of the words with more speech around them. Measured on Icelandic
+/// (shots/isl_test, `measure_models`): 6 s chunks 30% wrong words, 12 s 24%, 16-20 s 25%;
+/// the words' times follow the speech equally well (first word about 0.1 s after the speech
+/// starts).
+pub const TURBO_CHUNK_MAX_S: f64 = 12.0;
+
+/// Whether `model` is the large-v3-turbo file.
+pub fn is_turbo(model: &Path) -> bool {
+    model.file_name().map(|n| n.to_string_lossy().to_lowercase().contains("large-v3-turbo")).unwrap_or(false)
+}
 
 pub fn find_vad(data_dir: &Path) -> Option<PathBuf> {
     let p = data_dir.join("whisper").join(VAD_FILE);
@@ -245,8 +262,8 @@ pub struct CaptionUi {
 
 impl Default for CaptionUi {
     fn default() -> Self {
-        // Sjálfgefið: íslenska með íslenska líkaninu (almennu líkönin gera margar villur á íslensku)
-        CaptionUi { language: 1, quality: ICELANDIC, look: 0, words_per_caption: 3, running: None, status: String::new(), progress: 0.0, error: None }
+        // Sjálfgefið: íslenska með large-v3-turbo (orðatímar úr hljóðinu og raddgreining)
+        CaptionUi { language: 1, quality: TURBO, look: 0, words_per_caption: 3, running: None, status: String::new(), progress: 0.0, error: None }
     }
 }
 
@@ -257,6 +274,9 @@ struct SavedChoice {
     quality: usize,
     look: usize,
     words_per_caption: usize,
+    /// 2: saved after large-v3-turbo became the default (older choices move to it once).
+    #[serde(default)]
+    v: u32,
 }
 
 impl CaptionUi {
@@ -264,14 +284,14 @@ impl CaptionUi {
         let mut c = CaptionUi::default();
         if let Some(s) = std::fs::read(data_dir.join("captions.json")).ok().and_then(|b| serde_json::from_slice::<SavedChoice>(&b).ok()) {
             c.language = s.language.min(LANGUAGES.len() - 1);
-            c.quality = s.quality.min(MODELS.len() - 1);
+            c.quality = if s.v >= 2 { s.quality.min(MODELS.len() - 1) } else { TURBO };
             c.look = s.look.min(LOOKS.len() - 1);
             c.words_per_caption = s.words_per_caption.clamp(1, 6);
         }
         c
     }
     pub fn save(&self, data_dir: &Path) {
-        let s = SavedChoice { language: self.language, quality: self.quality, look: self.look, words_per_caption: self.words_per_caption };
+        let s = SavedChoice { language: self.language, quality: self.quality, look: self.look, words_per_caption: self.words_per_caption, v: 2 };
         if let Ok(b) = serde_json::to_vec_pretty(&s) {
             let _ = std::fs::create_dir_all(data_dir);
             let _ = std::fs::write(data_dir.join("captions.json"), b);
@@ -415,6 +435,13 @@ fn fetch(data_dir: &Path, quality: usize, tx: &Sender<CapMsg>) -> Result<(), Str
             return Err(last);
         }
         download(&format!("{MODEL_URL}{file}"), &to, size, &what, tx)?;
+        if quality == TURBO {
+            let _ = tx.send(CapMsg::Status(tt("Checking the download…").into()));
+            if sha256_file(&to)? != TURBO_SHA256 {
+                let _ = std::fs::remove_file(&to);
+                return Err(tt("The downloaded speech model was damaged (wrong checksum).").into());
+            }
+        }
     }
     Ok(())
 }
@@ -444,7 +471,9 @@ fn no_time() -> i64 {
 /// DTW-stilling whisper.cpp fyrir líkanið (hvaða athyglishausar raða texta á hljóð).
 pub fn dtw_preset(model: &Path) -> Option<&'static str> {
     let name = model.file_name()?.to_string_lossy().to_lowercase();
-    if name.contains("is-large") {
+    if name.contains("large-v3-turbo") {
+        Some("large.v3.turbo")
+    } else if name.contains("is-large") {
         Some("large.v1")
     } else if name.contains("ggml-base") {
         Some("base")
@@ -616,7 +645,10 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
     if pieces.is_empty() {
         return Some(Ok(vec![])); // engin tal
     }
-    let chunks = chunk_pieces(&pieces, CHUNK_MAX_S);
+    let turbo = is_turbo(model);
+    let chunk_max = test_chunk_max().unwrap_or(if turbo { TURBO_CHUNK_MAX_S } else { CHUNK_MAX_S });
+    let turbo_nt = test_no_timestamps();
+    let chunks = chunk_pieces(&pieces, chunk_max);
     // klippa hvern hluta út (stutt nöfn: whisper-cli keyrir í vinnumöppunni)
     let mut names = vec![];
     for (k, ch) in chunks.iter().enumerate() {
@@ -641,7 +673,13 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
     let mut cmd = media::command(whisper);
     // -nt: engir tímar frá líkaninu (orðunum er dreift á talið). Íslenska líkanið var þjálfað
     // án tíma og hoppar þá oft yfir hluta af talinu; án þeirra fækkaði villum úr 16% í 11%.
-    cmd.current_dir(work).arg("-m").arg(model).args(["-l", lang, "-nt", "-oj", "-np", "-t", &threads.to_string()]);
+    cmd.current_dir(work).arg("-m").arg(model).args(["-l", lang, "-oj", "-np", "-t", &threads.to_string()]);
+    if turbo && !turbo_nt {
+        // turbo keeps its own timestamps (it was trained with them); noises aren't written out
+        cmd.arg("-sns");
+    } else {
+        cmd.arg("-nt");
+    }
     // DTW: hvert orð fær tíma eftir hljóðinu sjálfu (rauði kassinn fylgir talinu, líka þegar
     // líkanið missir af orðum). Þarf -nfa (DTW virkar ekki með „flash attention“).
     let dtw = dtw_preset(model);
@@ -690,6 +728,25 @@ fn transcribe_by_speech(job: &Job, whisper: &Path, model: &Path, lang: &str, vad
         }
     }
     Some(Ok(caps))
+}
+
+/// Measuring other settings (`measure_models`): RN_CHUNK=<seconds>, RN_NT (turbo without
+/// timestamps). Nothing in the program itself.
+#[cfg(test)]
+fn test_chunk_max() -> Option<f64> {
+    std::env::var("RN_CHUNK").ok().and_then(|v| v.parse().ok())
+}
+#[cfg(not(test))]
+fn test_chunk_max() -> Option<f64> {
+    None
+}
+#[cfg(test)]
+fn test_no_timestamps() -> bool {
+    std::env::var_os("RN_NT").is_some()
+}
+#[cfg(not(test))]
+fn test_no_timestamps() -> bool {
+    false
 }
 
 /// Fetch what's missing if needed, then listen to every job and send the captions back.
@@ -890,5 +947,133 @@ mod tests {
         assert!((c[0].start - 5.0).abs() < 1e-9 && (c[0].end - 6.085).abs() < 1e-9);
         assert_eq!(c[1].text, "Litur í seinna skoti.");
         assert!((c[1].start - 7.0).abs() < 1e-9 && (c[1].end - 9.0).abs() < 1e-9); // clipped to the clip's end
+    }
+}
+
+/// Measurements on real Icelandic speech (shots/isl_test, FLEURS clips): run by hand with
+/// `cargo test --release measure_models -- --ignored --nocapture`. Needs the models in
+/// ReelNotes' data folder.
+#[cfg(test)]
+mod turbo_tests {
+    use super::*;
+
+    #[test]
+    fn turbo_is_the_default_with_its_own_word_timing() {
+        assert_eq!(CaptionUi::default().quality, TURBO);
+        assert!(is_turbo(Path::new(MODELS[TURBO].1)));
+        assert_eq!(dtw_preset(Path::new(MODELS[TURBO].1)), Some("large.v3.turbo"));
+        assert_eq!(dtw_preset(Path::new(MODELS[ICELANDIC].1)), Some("large.v1"));
+        // a choice saved before turbo existed moves to it once; a later choice is kept
+        let dir = std::env::temp_dir().join(format!("reelnotes-capchoice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("captions.json"), br#"{"language":1,"quality":3,"look":0,"words_per_caption":3}"#).unwrap();
+        assert_eq!(CaptionUi::load(&dir).quality, TURBO);
+        let mut c = CaptionUi::load(&dir);
+        c.quality = ICELANDIC;
+        c.save(&dir);
+        assert_eq!(CaptionUi::load(&dir).quality, ICELANDIC);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod measure {
+    use super::*;
+
+    fn norm(s: &str) -> Vec<String> {
+        s.to_lowercase().split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect()
+    }
+
+    /// Word error rate (edit distance over words / reference words).
+    fn wer(r: &[String], h: &[String]) -> f64 {
+        let mut d: Vec<usize> = (0..=h.len()).collect();
+        for i in 1..=r.len() {
+            let mut prev = d[0];
+            d[0] = i;
+            for j in 1..=h.len() {
+                let cur = d[j];
+                d[j] = (prev + usize::from(r[i - 1] != h[j - 1])).min(d[j] + 1).min(d[j - 1] + 1);
+                prev = cur;
+            }
+        }
+        d[h.len()] as f64 / r.len().max(1) as f64
+    }
+
+    #[test]
+    #[ignore]
+    fn measure_models() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = root.join("shots").join("isl_test");
+        let bundled = root.join("dist").join("ReelNotes-Windows");
+        if bundled.join("ffmpeg.exe").is_file() {
+            media::set_tools(bundled.join("ffmpeg.exe"), bundled.join("ffprobe.exe"));
+        }
+        let data = PathBuf::from(std::env::var("APPDATA").unwrap()).join("Rynir");
+        let whisper = find_whisper(&data).expect("whisper-cli");
+        let vad = find_vad(&data);
+        let refs: Vec<String> = serde_json::from_slice(&std::fs::read(dir.join("refs.json")).unwrap()).unwrap();
+        let truth: Vec<(f64, f64)> = serde_json::from_slice(&std::fs::read(dir.join("sync_truth.json")).unwrap()).unwrap();
+        let spans: Vec<(f64, f64)> = truth.into_iter().filter(|(a, b)| b - a > 0.1).collect();
+        let only_turbo = std::env::var_os("RN_ONLY_TURBO").is_some();
+        for q in [ICELANDIC, TURBO].into_iter().filter(|q| !only_turbo || *q == TURBO) {
+            let Some(model) = find_model(&data, q) else {
+                println!("{}: model not here", MODELS[q].0);
+                continue;
+            };
+            let work = std::env::temp_dir().join(format!("reelnotes-measure-{}-{q}", std::process::id()));
+            std::fs::create_dir_all(&work).unwrap();
+            let t0 = std::time::Instant::now();
+            // accuracy: each clip on its own
+            let (mut errs, mut words) = (0.0, 0usize);
+            for (i, r) in refs.iter().enumerate() {
+                let path = dir.join(format!("clip{i}.wav"));
+                let len = media::probe(&path, 1).map(|m| m.duration).unwrap_or(30.0);
+                let job = Job { path, src_in: 0.0, src_len: len, speed: 1.0, start: 0.0, dur: len };
+                let caps = transcribe(&job, &whisper, &model, "is", vad.as_deref(), &work, i).unwrap();
+                let hyp = norm(&caps.iter().map(|c| c.text.clone()).collect::<Vec<_>>().join(" "));
+                let rw = norm(r);
+                errs += wer(&rw, &hyp) * rw.len() as f64;
+                words += rw.len();
+            }
+            // timing: the long video with pauses, against where the speech really is
+            let path = dir.join("sync_video.mp4");
+            let len = media::probe(&path, 1).map(|m| m.duration).unwrap();
+            let job = Job { path, src_in: 0.0, src_len: len, speed: 1.0, start: 0.0, dur: len };
+            let caps = transcribe(&job, &whisper, &model, "is", vad.as_deref(), &work, 99).unwrap();
+            let ws: Vec<(f64, f64, String)> = caps.iter().flat_map(|c| c.words.clone()).collect();
+            let inside = ws.iter().filter(|(a, b, _)| {
+                let m = (a + b) / 2.0;
+                spans.iter().any(|(s, e)| m >= s - 0.25 && m <= e + 0.25)
+            });
+            let inside = inside.count();
+            // how far the first word of each stretch of speech is from where the speech starts
+            let mut onset = vec![];
+            let mut signed: Vec<f64> = vec![];
+            for (s, e) in spans.iter().filter(|(s, e)| e - s > 0.8) {
+                if let Some(w) = ws.iter().filter(|(a, _, _)| *a >= s - 1.0 && *a <= *e).min_by(|x, y| x.0.total_cmp(&y.0)) {
+                    signed.push(w.0 - s);
+                    onset.push((w.0 - s).abs());
+                }
+            }
+            onset.sort_by(f64::total_cmp);
+            signed.sort_by(f64::total_cmp);
+            println!("signed start offsets (s): {:?}", signed.iter().map(|x| (x * 100.0).round() / 100.0).collect::<Vec<_>>());
+            let med = onset.get(onset.len() / 2).copied().unwrap_or(f64::NAN);
+            let mean = onset.iter().sum::<f64>() / onset.len().max(1) as f64;
+            println!(
+                "{}: WER {:.1}% ({} words) · words in speech {}/{} ({:.0}%) · speech start off by median {:.2} s, mean {:.2} s ({} stretches) · {:.0} s",
+                MODELS[q].0,
+                100.0 * errs / words.max(1) as f64,
+                words,
+                inside,
+                ws.len(),
+                100.0 * inside as f64 / ws.len().max(1) as f64,
+                med,
+                mean,
+                onset.len(),
+                t0.elapsed().as_secs_f64()
+            );
+            let _ = std::fs::remove_dir_all(&work);
+        }
     }
 }

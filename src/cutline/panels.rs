@@ -1187,9 +1187,9 @@ fn captions_tab(app: &mut App, ui: &mut egui::Ui) {
             ui.add_sized([70.0, 22.0], egui::Label::new(RichText::new(tt("Language")).size(12.0).color(theme::TEXT_DIM)));
             egui::ComboBox::from_id_salt("cap_lang").width(140.0).selected_text(tt(LANGUAGES[app.captions.language].0)).show_ui(ui, |ui| {
                 for (i, (n, _)) in LANGUAGES.iter().enumerate() {
-                    // íslenska valin: íslenska líkanið valið með (það gerir langfæstar villur)
-                    if ui.selectable_value(&mut app.captions.language, i, tt(n)).clicked() && i == 1 {
-                        app.captions.quality = crate::cutline::captions::ICELANDIC;
+                    // the Icelandic model only knows Icelandic: another language goes to turbo
+                    if ui.selectable_value(&mut app.captions.language, i, tt(n)).clicked() && i != 1 && app.captions.quality == crate::cutline::captions::ICELANDIC {
+                        app.captions.quality = crate::cutline::captions::TURBO;
                     }
                 }
             });
@@ -1204,11 +1204,13 @@ fn captions_tab(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
         });
-        if app.captions.quality == crate::cutline::captions::ICELANDIC {
+        if app.captions.quality == crate::cutline::captions::TURBO {
+            ui.label(RichText::new(tt("Whisper large-v3-turbo: each word gets its time from the sound and voice detection finds the speech, so the captions follow what is said.")).size(11.0).color(theme::TEXT_FAINT));
+        } else if app.captions.quality == crate::cutline::captions::ICELANDIC {
             ui.label(RichText::new(tt("Trained on Icelandic speech – far fewer mistakes in Icelandic (only understands Icelandic).")).size(11.0).color(theme::TEXT_FAINT));
             ui.label(RichText::new(tt(crate::cutline::captions::ICELANDIC_CREDIT)).size(10.0).color(theme::TEXT_FAINT));
         } else if app.captions.language == 1 {
-            ui.label(RichText::new(tt("Tip: \"Icelandic – best\" understands Icelandic much better.")).size(11.0).color(theme::TEXT_FAINT));
+            ui.label(RichText::new(tt("Tip: \"Large v3 turbo\" understands Icelandic much better.")).size(11.0).color(theme::TEXT_FAINT));
         }
         // Útlit: heilar línur, eða fá orð í einu með lituðum kassa undir orðinu sem er sagt
         ui.horizontal(|ui| {
